@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .model import ERROR, OFF, WARNING
+
+CONFIG_NAME = "earsie.toml"
+REQUIREMENTS_DIR = "requirements"
+FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]*$")
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Component:
+    folder: str
+    prefix: str
+    subjects: tuple[str, ...]
+    repos: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Config:
+    root: Path
+    product: str
+    product_subjects: tuple[str, ...]
+    sources_dir: Path
+    components: tuple[Component, ...]
+    rule_severity: dict[str, str] = field(default_factory=dict)
+    vague_extra: tuple[str, ...] = ()
+    vague_ignore: tuple[str, ...] = ()
+
+    @property
+    def requirements_dir(self) -> Path:
+        return self.root / REQUIREMENTS_DIR
+
+    @property
+    def subjects(self) -> tuple[str, ...]:
+        out = list(self.product_subjects)
+        for c in self.components:
+            out.extend(c.subjects)
+        return tuple(dict.fromkeys(out))
+
+    @property
+    def prefixes(self) -> frozenset[str]:
+        return frozenset(c.prefix for c in self.components)
+
+    def component(self, folder: str) -> Component | None:
+        return next((c for c in self.components if c.folder == folder), None)
+
+
+def find_root(start: Path | None = None) -> Path:
+    """Walk up from `start` to the directory holding earsie.toml."""
+    here = (start or Path.cwd()).resolve()
+    for d in (here, *here.parents):
+        if (d / CONFIG_NAME).is_file():
+            return d
+    raise ConfigError(
+        f"No {CONFIG_NAME} found in {here} or any parent directory. Run 'earsie init' first."
+    )
+
+
+def _strings(value: object, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{where} must be a list of strings")
+    return tuple(" ".join(v.split()) for v in value if v.strip())
+
+
+def load(root: Path) -> Config:
+    path = root / CONFIG_NAME
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: {e}") from e
+
+    product = data.get("product", {})
+    name = product.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ConfigError(f"{path}: [product] name is required")
+
+    components: list[Component] = []
+    for i, raw in enumerate(data.get("components", []), 1):
+        where = f"{path}: components[{i}]"
+        folder, prefix = raw.get("folder", ""), raw.get("prefix", "")
+        if not isinstance(folder, str) or not FOLDER_RE.match(folder):
+            raise ConfigError(f"{where} folder must be lower-case letters, digits and hyphens")
+        if not isinstance(prefix, str) or not PREFIX_RE.match(prefix):
+            raise ConfigError(f"{where} prefix must be upper-case letters and digits")
+        subjects = _strings(raw.get("subjects", []), f"{where} subjects")
+        if not subjects:
+            raise ConfigError(f'{where} needs at least one subject phrase, e.g. "the {folder}"')
+        components.append(
+            Component(folder, prefix, subjects, _strings(raw.get("repos", []), f"{where} repos"))
+        )
+    for attr in ("folder", "prefix"):
+        seen = [getattr(c, attr) for c in components]
+        dupes = sorted({s for s in seen if seen.count(s) > 1})
+        if dupes:
+            raise ConfigError(f"{path}: duplicate component {attr}: {', '.join(dupes)}")
+
+    severities = {}
+    for rule, sev in data.get("rules", {}).items():
+        if sev not in (OFF, WARNING, ERROR):
+            raise ConfigError(f'{path}: [rules] {rule} must be "off", "warning" or "error"')
+        severities[rule] = sev
+
+    sources = data.get("sources_dir", f"~/.earsie/{name}/sources")
+    if not isinstance(sources, str):
+        raise ConfigError(f"{path}: sources_dir must be a string")
+    sources_path = Path(sources).expanduser()
+    if not sources_path.is_absolute():
+        sources_path = root / sources_path
+
+    vague = data.get("vague_terms", {})
+    return Config(
+        root=root,
+        product=name.strip(),
+        product_subjects=_strings(product.get("subjects", []), f"{path}: [product] subjects"),
+        sources_dir=sources_path,
+        components=tuple(components),
+        rule_severity=severities,
+        vague_extra=_strings(vague.get("extra", []), f"{path}: [vague_terms] extra"),
+        vague_ignore=_strings(vague.get("ignore", []), f"{path}: [vague_terms] ignore"),
+    )
+
+
+def render(name: str, sources_dir: str, components: list[Component]) -> str:
+    """Text of a new earsie.toml."""
+    q = json.dumps  # JSON strings are valid TOML basic strings
+    lines = [
+        "# earsie configuration. This file marks the root of a requirements repo.",
+        "",
+        "# Where imported issue snapshots are stored. A path inside this repo (for",
+        '# example "sources") is committed with it; a path outside the repo is not.',
+        f"sources_dir = {q(sources_dir)}",
+        "",
+        "[product]",
+        f"name = {q(name)}",
+        "# Subject phrases that refer to the whole product, allowed in any requirement.",
+        "subjects = []",
+        "",
+        "# One block per component. `folder` is its directory under requirements/,",
+        "# `prefix` is used for IDs of requirements with no source issue, and",
+        '# `subjects` are the phrases allowed before "shall".',
+    ]
+    for c in components:
+        lines += [
+            "[[components]]",
+            f"folder = {q(c.folder)}",
+            f"prefix = {q(c.prefix)}",
+            f"subjects = [{', '.join(q(s) for s in c.subjects)}]",
+            "repos = []",
+            "",
+        ]
+    lines += [
+        "[rules]",
+        '# Quality rules can be set to "off", "warning" or "error".',
+        "# EARS syntax and file-format rules are always errors.",
+        '# vague-term = "warning"',
+        '# multiple-shall = "warning"',
+        '# joined-response = "warning"',
+        '# unmeasurable = "warning"',
+        '# escape-clause = "warning"',
+        '# negative-ubiquitous = "warning"',
+        '# pronoun = "warning"',
+        '# passive-voice = "warning"',
+        "",
+        "[vague_terms]",
+        "# Words added to, or removed from, the built-in vague-term list.",
+        "extra = []",
+        "ignore = []",
+        "",
+    ]
+    return "\n".join(lines)

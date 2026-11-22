@@ -1,0 +1,147 @@
+import json
+
+import pytest
+from typer.testing import CliRunner
+
+from earsie.cli import app
+
+runner = CliRunner()
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "init", "--name", "acme", "--sources-dir", "sources",
+            "--component", "platform:PLAT:the platform",
+            "--component", "billing-app:BILL:the billing app",
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    return tmp_path
+
+
+def run(*args, **kw):
+    return runner.invoke(app, list(args), **kw)
+
+
+def test_init_creates_layout_and_refuses_to_overwrite(repo):
+    assert (repo / "earsie.toml").is_file()
+    assert (repo / "requirements" / "billing-app").is_dir()
+    assert (
+        run("init", "--name", "x", "--sources-dir", "s", "--component", "a:A:the a").exit_code == 2
+    )
+
+
+def test_new_writes_a_draft_and_check_passes(repo):
+    r = run("new", "-c", "platform", "-f", "login", "--when", "a user signs in",
+            "--response", "record the sign-in time")  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert "PLAT-001" in r.output
+    text = (repo / "requirements" / "platform" / "login.md").read_text()
+    assert "### PLAT-001\nWhen a user signs in, the platform shall record the sign-in time." in text
+    assert "- status: draft" in text
+
+    r = run("check", "--json")
+    assert r.exit_code == 0
+    data = json.loads(r.output)
+    assert data["summary"] == {"checked": 1, "errors": 0, "warnings": 0}
+    assert data["requirements"][0]["pattern"] == "event-driven"
+
+
+def test_new_refuses_errors_and_writes_nothing(repo):
+    r = run("new", "-c", "platform", "-f", "login", "--subject", "the database",
+            "--response", "store orders")  # fmt: skip
+    assert r.exit_code == 1
+    assert "ears-subject" in r.output
+    assert not (repo / "requirements" / "platform" / "login.md").exists()
+
+
+def test_new_interactive(repo):
+    answers = "\n".join(["billing-app", "refunds", "unwanted-behaviour",
+                         "a refund exceeds 500 EUR", "require manager approval"])  # fmt: skip
+    r = run("new", input=answers + "\n")
+    assert r.exit_code == 0, r.output
+    text = (repo / "requirements" / "billing-app" / "refunds.md").read_text()
+    assert (
+        "If a refund exceeds 500 EUR, then the billing app shall require manager approval." in text
+    )
+    assert "### BILL-001" in text
+
+
+def test_ids_are_never_reused(repo):
+    args = ("new", "-c", "platform", "-f", "login", "--response", "hash each password")
+    assert "PLAT-001" in run(*args).output
+    (repo / "requirements" / "platform" / "login.md").unlink()
+    assert "PLAT-002" in run(*args).output
+
+
+def test_check_reports_errors_warnings_and_exit_code(repo):
+    f = repo / "requirements" / "platform" / "login.md"
+    f.write_text(
+        "# Login\n\n"
+        "### PLAT-001\nThe platform should be fast.\n\n- status: draft\n\n"
+        "### PLAT-002\nThe platform shall respond quickly.\n\n- status: approved\n\n"
+        "Notes: the platform shall be ignored here.\n\n"
+        "### ENG-12.1\nWhen a user signs out, the platform shall end the session.\n\n"
+        "- status: draft\n- source: ENG-12 @ 3f9a1c2\n\n"
+        "### PLAT-002\nThe platform shall hash each password.\n\n- status: done\n\n"
+        "### Overview\n"
+    )
+    r = run("check", "--json")
+    assert r.exit_code == 1
+    data = json.loads(r.output)
+    by_line = {q["line"]: [x["rule"] for x in q["findings"]] for q in data["requirements"]}
+    assert by_line == {
+        3: ["ears-no-shall"],
+        8: ["format-duplicate-id", "unmeasurable"],
+        15: [],
+        21: ["format-duplicate-id", "format-status"],
+    }
+    assert [p["rule"] for p in data["file_problems"]] == ["format-id"]
+    assert data["summary"] == {"checked": 4, "errors": 5, "warnings": 1}
+
+    text = run("check").output
+    assert "requirements/platform/login.md:3  PLAT-001  [not EARS]" in text
+    assert "4 requirements checked: 5 errors, 1 warning" in text
+
+
+def test_check_source_and_component_rules(repo):
+    (repo / "requirements" / "misc").mkdir()
+    (repo / "requirements" / "misc" / "x.md").write_text(
+        "### ENG-7.1\nThe platform shall hash each password.\n\n- status: draft\n\n"
+        "### ZZZ-001\nThe platform shall hash each token.\n\n- status: draft\n"
+    )
+    data = json.loads(run("check", "--json").output)
+    found = [[x["rule"] for x in q["findings"]] for q in data["requirements"]]
+    assert found == [["format-source", "format-component"], ["format-id", "format-component"]]
+
+
+def test_check_text_and_rule_severity_config(repo):
+    r = run("check", "--text", "The platform shall respond quickly.")
+    assert r.exit_code == 0 and "unmeasurable" in r.output
+
+    with (repo / "earsie.toml").open("a") as f:
+        f.write('\n[rules]\nunmeasurable = "error"\nvague-term = "off"\n')
+    # the template already has a [rules] table; replace it to keep the file valid
+    cfg = (repo / "earsie.toml").read_text().replace("[rules]\n# Quality", "# Quality", 1)
+    (repo / "earsie.toml").write_text(cfg)
+
+    assert run("check", "--text", "The platform shall respond quickly.").exit_code == 1
+    r = run("check", "--text", "The platform shall be user-friendly.")
+    assert r.exit_code == 0 and "vague-term" not in r.output
+
+
+def test_check_path_filter(repo):
+    run("new", "-c", "platform", "-f", "login", "--response", "hash each password")
+    run("new", "-c", "billing-app", "-f", "refunds", "--response", "log each refund")
+    data = json.loads(run("check", "requirements/billing-app", "--json").output)
+    assert [q["id"] for q in data["requirements"]] == ["BILL-001"]
+
+
+def test_outside_a_repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = run("check")
+    assert r.exit_code == 2 and "earsie init" in r.output

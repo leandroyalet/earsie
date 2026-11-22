@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from . import store
+from .config import Config
+from .ears import Parsed, parse
+from .model import ERROR, OFF, WARNING, Finding
+from .rules import quality
+
+
+@dataclass
+class Result:
+    id: str | None
+    file: str | None
+    line: int | None
+    text: str
+    status: str | None
+    pattern: str | None
+    findings: list[Finding]
+
+
+@dataclass
+class Report:
+    results: list[Result] = field(default_factory=list)
+    problems: list[store.FileProblem] = field(default_factory=list)
+    root: Path | None = None
+
+    def _all(self) -> list[Finding]:
+        return [f for r in self.results for f in r.findings] + [p.finding for p in self.problems]
+
+    @property
+    def errors(self) -> int:
+        return sum(f.severity == ERROR for f in self._all())
+
+    @property
+    def warnings(self) -> int:
+        return sum(f.severity == WARNING for f in self._all())
+
+    def to_dict(self) -> dict:
+        return {
+            "summary": {
+                "checked": len(self.results),
+                "errors": self.errors,
+                "warnings": self.warnings,
+            },
+            "requirements": [
+                {
+                    "id": r.id,
+                    "file": r.file,
+                    "line": r.line,
+                    "text": r.text,
+                    "status": r.status,
+                    "pattern": r.pattern,
+                    "findings": [f.to_dict() for f in r.findings],
+                }
+                for r in self.results
+            ],
+            "file_problems": [
+                {"file": _rel(p.file, self.root), "line": p.line, **p.finding.to_dict()}
+                for p in self.problems
+            ],
+        }
+
+
+def _rel(path: Path, root: Path | None) -> str:
+    try:
+        return str(path.relative_to(root)) if root else str(path)
+    except ValueError:
+        return str(path)
+
+
+def check_sentence(text: str, cfg: Config) -> tuple[Parsed, list[Finding]]:
+    """EARS syntax plus quality rules for one sentence, with configured severities applied."""
+    parsed = parse(text, cfg.subjects)
+    findings = list(parsed.findings)
+    if parsed.response is not None:
+        for f in quality(parsed, cfg.vague_extra, cfg.vague_ignore):
+            severity = cfg.rule_severity.get(f.rule, f.severity)
+            if severity != OFF:
+                findings.append(replace(f, severity=severity))
+    return parsed, findings
+
+
+def _format_findings(entry: store.Entry, cfg: Config, duplicates: set[str]) -> list[Finding]:
+    out: list[Finding] = []
+
+    def error(rule: str, message: str) -> None:
+        out.append(Finding(rule, ERROR, message))
+
+    if entry.id in duplicates:
+        error("format-duplicate-id", f"ID {entry.id} is used by more than one requirement.")
+
+    m = store.ID_RE.match(entry.id)
+    base, derived = f"{m.group(1)}-{m.group(2)}", m.group(3) is not None
+    source = entry.meta.get("source")
+    src = store.SOURCE_RE.match(source) if source is not None else None
+    if source is not None and not src:
+        error("format-source", "source must look like 'ENG-123 @ 3f9a1c2' (issue ID and hash).")
+    if derived:
+        if source is None:
+            error(
+                "format-source",
+                f"{entry.id} is derived from an issue; add '- source: {base} @ <hash>'.",
+            )
+        elif src and src.group(1) != base:
+            error("format-source", f"ID {entry.id} does not match its source {src.group(1)}.")
+    else:
+        if m.group(1) not in cfg.prefixes:
+            declared = ", ".join(sorted(cfg.prefixes)) or "none"
+            error(
+                "format-id",
+                f"Prefix '{m.group(1)}' is not a declared component prefix ({declared}). "
+                f"Requirements derived from an issue use '<ISSUE>.<n>'.",
+            )
+        if source is not None:
+            error("format-source", f"{entry.id} has a source; its ID should be '<ISSUE>.<n>'.")
+
+    status = entry.meta.get("status")
+    if status not in store.STATUSES:
+        found = f"'{status}'" if status else "missing"
+        error("format-status", f"status is {found}; use one of: {', '.join(store.STATUSES)}.")
+
+    rel = entry.file.relative_to(cfg.requirements_dir).parts
+    if len(rel) < 2 or cfg.component(rel[0]) is None:
+        declared = ", ".join(c.folder for c in cfg.components) or "none"
+        error(
+            "format-component",
+            f"File is not inside a declared component folder under requirements/ ({declared}).",
+        )
+
+    if not entry.text:
+        error("format-sentence", "No requirement sentence under the ID heading.")
+    return out
+
+
+def check_repo(cfg: Config, paths: Iterable[Path] = ()) -> Report:
+    entries, problems = store.load_all(cfg)
+    selected = [p.resolve() for p in paths]
+
+    def wanted(file: Path) -> bool:
+        f = file.resolve()
+        return not selected or any(f == s or s in f.parents for s in selected)
+
+    counts = Counter(e.id for e in entries)
+    duplicates = {i for i, n in counts.items() if n > 1}
+
+    report = Report(root=cfg.root, problems=[p for p in problems if wanted(p.file)])
+    for entry in entries:
+        if not wanted(entry.file):
+            continue
+        findings = _format_findings(entry, cfg, duplicates)
+        pattern = None
+        if entry.text:
+            parsed, sentence_findings = check_sentence(entry.text, cfg)
+            pattern = parsed.pattern
+            findings += sentence_findings
+        report.results.append(
+            Result(
+                id=entry.id,
+                file=_rel(entry.file, cfg.root),
+                line=entry.line,
+                text=entry.text,
+                status=entry.meta.get("status"),
+                pattern=pattern,
+                findings=findings,
+            )
+        )
+    return report
