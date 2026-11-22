@@ -1,0 +1,131 @@
+---
+name: earsie
+description: Write, rewrite, check and organize EARS requirements in this requirements repo with the `earsie` CLI. Use when asked to turn a Linear issue or free text into requirements, to check or fix existing requirements, or to see which requirements are affected by a changed issue.
+---
+
+# Writing requirements with earsie
+
+This repo holds software requirements written in EARS, one Markdown file per
+feature under `requirements/<component>/`. The `earsie` CLI validates them. It
+is deterministic and has no network access: you fetch issues and draft
+sentences, `earsie` decides whether they pass.
+
+## Hard rules
+
+- **Linear is read-only.** Use only tools that read (get or list issues). Never
+  call a tool that creates, updates, comments on or deletes anything in Linear,
+  even if asked to "sync" or "update the ticket"; say that this workflow is
+  read-only instead.
+- **You write drafts only.** Never run `earsie approve` or
+  `earsie trace --reviewed`, and never edit a `- status:` line or the hash on a
+  `- source:` line by hand. Approving and marking a changed issue as reviewed
+  are the user's decisions. Run `earsie deprecate` only when the user asks for
+  that specific requirement.
+- **Do not invent content.** If an issue gives no number, threshold, actor or
+  error behaviour, do not make one up to satisfy a rule. Write what the issue
+  supports and list the gap as an open question for the user.
+- **IDs are permanent.** Never renumber, reuse or hand-write an ID; `earsie new`
+  assigns them.
+
+## Before writing
+
+1. Read `earsie.toml`: the components, and the subject phrases each one allows
+   before `shall`. Only those phrases are valid subjects.
+2. Run `earsie list --by feature` to see existing features and requirements, so
+   new ones go in the right file and do not repeat what is there.
+
+## From a Linear issue
+
+1. Fetch the issue through the Linear MCP server.
+2. Save it as JSON and import it. Copy `title` and `description` exactly as
+   returned, character for character: the stored hash is computed from them.
+
+   ```sh
+   earsie import /path/to/issue.json
+   ```
+
+   Accepted shape: one object, a list, or `{"issues": [...]}`, with
+   `identifier` (for example `ENG-123`) and `title` required, and
+   `description`, `state`, `labels`, `url`, `updatedAt` kept when present. If
+   the MCP tool returns text instead of JSON, build the object from its fields.
+   Write the file outside the repo (a temporary directory), not into it.
+3. Read the issue and list each distinct, testable behaviour it asks for. One
+   behaviour becomes one requirement. Skip implementation notes, estimates and
+   discussion.
+4. For each behaviour, pick the component and feature, draft the sentence, and
+   check it before writing anything:
+
+   ```sh
+   earsie check --text "<sentence>" --json
+   ```
+
+   Fix every error. Resolve each warning by rewording, or keep the sentence and
+   tell the user why (findings with `"confidence": "low"` are heuristics and can
+   be wrong).
+5. Add it. The ID (`ENG-123.1`, `ENG-123.2`, ...) and the source hash are
+   assigned for you:
+
+   ```sh
+   earsie new -c <component> -f <feature> --source ENG-123 --text "<sentence>"
+   ```
+6. Report: the requirements added (ID and sentence), warnings you left in place
+   and why, and open questions the issue did not answer.
+
+For free text with no issue, do the same without `--source`; the ID then comes
+from the component prefix (`PLAT-004`).
+
+## EARS
+
+```
+Where <feature>, while <state>, when <trigger>, if <condition>, then
+the <subject> shall <response>.
+```
+
+| Pattern | Shape | Use for |
+|---|---|---|
+| Ubiquitous | The `<subject>` shall `<response>`. | Always true |
+| Event-driven | When `<trigger>`, the `<subject>` shall `<response>`. | A response to an event |
+| State-driven | While `<state>`, the `<subject>` shall `<response>`. | Behaviour during a state |
+| Optional feature | Where `<feature>`, the `<subject>` shall `<response>`. | Only when a feature is present |
+| Unwanted behaviour | If `<condition>`, then the `<subject>` shall `<response>`. | Errors, failures, misuse |
+| Complex | Several clauses, in the order above | Combined conditions |
+
+- The modal verb is always `shall`.
+- Clauses are separated by commas and appear in the order Where, While, When,
+  If. `If` always takes `then`. Join several conditions of the same kind with
+  "and" inside one clause.
+- For each triggered behaviour, consider whether the issue also describes what
+  happens when it fails; that is a separate `If ... then` requirement.
+
+## Quality rules
+
+`earsie check` warns about: vague words ("fast", "user-friendly", "etc."),
+more than one `shall`, several actions joined in one response, quantities with
+no number ("quickly", "large"), escape clauses ("if possible"), `shall not`
+with no condition, pronouns in the response ("it", "they"), and a passive
+response with no actor. Prefer an active response that names what is acted on:
+"the platform shall record the failure in the audit log", not "the failure
+shall be logged".
+
+## Changing existing requirements
+
+Edit the sentence in its Markdown file, leaving the `### <ID>` heading and the
+metadata lines alone, then run `earsie check <file>`. If the requirement is
+`approved`, propose the new wording to the user first instead of editing it.
+
+## When an issue has changed
+
+Re-importing an issue flags the requirements written from its earlier content
+("source changed, review needed"). Run `earsie trace <issue or requirement ID>`
+to see what changed, then tell the user which requirements are affected and
+propose new wording where the change matters. Clearing the flag
+(`earsie trace <ID> --reviewed`) is the user's action.
+
+## Other commands
+
+```sh
+earsie check                    # everything; exit code 1 if any error
+earsie check <path> --json
+earsie list --by pattern        # or component, feature, status, source
+earsie trace ENG-123 --json
+```

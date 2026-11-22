@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from importlib import resources
 from pathlib import Path
 from typing import Annotated
 
@@ -47,6 +48,18 @@ def _parse_component(spec: str) -> config.Component:
     return config.Component(folder, prefix, (" ".join(subject.split()),))
 
 
+SKILL_PATH = Path(".claude") / "skills" / "earsie" / "SKILL.md"
+
+
+def _install_skill(root: Path) -> Path:
+    """Copy the Claude Code skill shipped with earsie into a requirements repo."""
+    target = root / SKILL_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = resources.files("earsie") / "skill" / "SKILL.md"
+    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    return target
+
+
 @app.command()
 def init(
     path: Annotated[Path, typer.Argument(help="Directory of the requirements repo.")] = Path("."),
@@ -59,10 +72,19 @@ def init(
         list[str] | None,
         typer.Option(help="'folder:PREFIX:subject phrase'. Repeat for several components."),
     ] = None,
+    update_skill: Annotated[
+        bool,
+        typer.Option(help="In an existing repo, only refresh the Claude Code skill."),
+    ] = False,
 ) -> None:
-    """Create earsie.toml and the requirements/ layout."""
+    """Create earsie.toml, the requirements/ layout and the Claude Code skill."""
     root = path.resolve()
     target = root / config.CONFIG_NAME
+    if update_skill:
+        if not target.exists():
+            raise _fail(f"{target} not found; run 'earsie init' without --update-skill first")
+        typer.echo(f"Updated {_install_skill(root).relative_to(root)}")
+        return
     if target.exists():
         raise _fail(f"{target} already exists")
 
@@ -84,6 +106,7 @@ def init(
     for c in components:
         (root / config.REQUIREMENTS_DIR / c.folder).mkdir(parents=True, exist_ok=True)
     typer.echo(f"Created {target}")
+    typer.echo(f"Created {_install_skill(root).relative_to(root)}  (Claude Code skill)")
     for c in components:
         typer.echo(
             f"Created {config.REQUIREMENTS_DIR}/{c.folder}/  ({c.prefix}, '{c.subjects[0]}')"

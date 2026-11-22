@@ -99,6 +99,43 @@ it, record the new content as the baseline:
 earsie trace ENG-123.1 --reviewed
 ```
 
+## With Claude Code
+
+`earsie init` installs a Claude Code skill at `.claude/skills/earsie/SKILL.md`
+in the requirements repo. It teaches Claude Code the loop: fetch an issue,
+`earsie import` it, draft EARS sentences, `earsie check` each one, and add them
+with `earsie new --source`. Claude Code only writes drafts; approving, and
+marking a changed issue as reviewed, stay with you.
+
+After upgrading `earsie`, refresh the skill with `earsie init --update-skill`.
+
+### Linear, read-only
+
+Claude Code reads Linear through Linear's MCP server. Two settings on Linear's
+side make the connection read-only, so no local configuration can cause a write:
+
+1. In Linear, open Settings > Account > Security & Access and create a personal
+   API key with only the **Read** permission, restricted to the teams you need.
+2. Export it in your shell profile:
+
+   ```sh
+   export LINEAR_API_KEY=lin_api_...
+   ```
+
+3. Add Linear's read-only endpoint to Claude Code. The single quotes matter:
+   they store the variable's name, not the key, in Claude Code's configuration.
+
+   ```sh
+   claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly \
+     --header 'Authorization: Bearer ${LINEAR_API_KEY}'
+   ```
+
+4. Start a new Claude Code session in the requirements repo and run `/mcp` to
+   confirm the `linear` server is connected.
+
+The key is never written to a file in this repo or in a requirements repo, and
+`earsie` itself never reads it.
+
 ## What is checked
 
 EARS syntax (always errors):

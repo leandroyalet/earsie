@@ -121,3 +121,19 @@ def test_outside_a_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = run("check")
     assert r.exit_code == 2 and "earsie init" in r.output
+
+
+def test_init_installs_the_skill_and_can_refresh_it(repo):
+    skill = repo / ".claude" / "skills" / "earsie" / "SKILL.md"
+    text = skill.read_text()
+    assert text.startswith("---\nname: earsie\n")
+    skill.write_text("stale")
+    r = run("init", "--update-skill")
+    assert r.exit_code == 0, r.output
+    assert skill.read_text() == text
+    assert (repo / "earsie.toml").read_text().startswith("# earsie configuration")
+
+
+def test_update_skill_needs_a_repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert run("init", "--update-skill").exit_code == 2
