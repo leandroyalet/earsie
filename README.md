@@ -63,6 +63,42 @@ earsie check --text "The platform shall respond within 200 ms."
 `check` exits with 1 if there is any error. `new` writes the requirement only
 if it has no errors, and always as `draft`.
 
+```sh
+earsie list                          # grouped by component
+earsie list --by pattern             # or feature, status, source
+earsie list --status draft -c platform --json
+earsie approve PLAT-001 PLAT-002     # refused for a requirement with errors
+earsie deprecate PLAT-003
+```
+
+## Issues from a tracker
+
+`earsie` never talks to a tracker. Something else (Claude Code through the
+Linear MCP server, or an export) hands it issue JSON, and it keeps a snapshot:
+
+```sh
+earsie import issues.json            # or pipe JSON on standard input
+earsie new -c billing-app -f refunds --source ENG-123 \
+  --text "If a refund exceeds 500 EUR, then the billing app shall require manager approval."
+earsie trace ENG-123                 # the issue and every requirement derived from it
+earsie trace ENG-123.1               # one requirement and its source
+```
+
+The input is one issue object, a list, or `{"issues": [...]}`. Each issue needs
+`identifier` and `title`; `description`, `state`, `labels`, `url` and
+`updatedAt` are kept when present.
+
+Snapshots go to `sources_dir` from `earsie.toml`, under `linear/`. A requirement
+records a hash of the issue's title and description at the time it was written.
+When a later import brings different content, `import`, `check` (rule
+`source-changed`, a warning), `list` and `trace` flag the requirement, and
+`trace` shows what changed. No requirement is edited. Once you have reviewed
+it, record the new content as the baseline:
+
+```sh
+earsie trace ENG-123.1 --reviewed
+```
+
 ## What is checked
 
 EARS syntax (always errors):

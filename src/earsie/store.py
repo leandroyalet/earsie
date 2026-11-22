@@ -35,6 +35,14 @@ class Entry:
     line: int
     text: str = ""
     meta: dict[str, str] = field(default_factory=dict)
+    meta_lines: dict[str, int] = field(default_factory=dict)
+    text_end: int = 0
+
+    @property
+    def source(self) -> tuple[str, str] | None:
+        """(issue ID, recorded content hash), if the entry has a well-formed source."""
+        m = SOURCE_RE.match(self.meta.get("source", ""))
+        return (m.group(1), m.group(2)) if m else None
 
 
 @dataclass
@@ -86,6 +94,7 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
                 stage = "meta"
             elif stripped:
                 text_lines.append(stripped)
+                current.text_end = lineno
                 continue
             elif text_lines:
                 stage = "meta"
@@ -95,6 +104,7 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
         if stage == "meta":
             if meta:
                 current.meta[meta.group(1)] = meta.group(2)
+                current.meta_lines[meta.group(1)] = lineno
             elif stripped:
                 stage = "notes"
     close()
@@ -117,24 +127,36 @@ def load_all(cfg: Config) -> tuple[list[Entry], list[FileProblem]]:
     return entries, problems
 
 
-def next_id(cfg: Config, prefix: str) -> str:
-    """Allocate the next <PREFIX>-<NNN>. Numbers are never reused, even after deletion."""
+def next_id(cfg: Config, key: str, derived: bool = False) -> str:
+    """Allocate the next ID. Numbers are never reused, even after deletion.
+
+    `key` is a component prefix (giving PLAT-001) or, with `derived`, an issue
+    ID (giving ENG-123.1).
+    """
     counters_path = cfg.root / _COUNTERS
     counters = json.loads(counters_path.read_text()) if counters_path.is_file() else {}
-    in_use = [
-        int(m.group(2))
-        for e in load_all(cfg)[0]
-        if (m := ID_RE.match(e.id)) and m.group(1) == prefix and m.group(3) is None
-    ]
-    number = max([counters.get(prefix, 0), *in_use]) + 1
-    counters[prefix] = number
+    in_use = []
+    for e in load_all(cfg)[0]:
+        m = ID_RE.match(e.id)
+        if derived and m.group(3) is not None and f"{m.group(1)}-{m.group(2)}" == key:
+            in_use.append(int(m.group(3)))
+        elif not derived and m.group(3) is None and m.group(1) == key:
+            in_use.append(int(m.group(2)))
+    number = max([counters.get(key, 0), *in_use]) + 1
+    counters[key] = number
     counters_path.parent.mkdir(exist_ok=True)
     counters_path.write_text(json.dumps(counters, indent=2, sort_keys=True) + "\n")
-    return f"{prefix}-{number:03d}"
+    return f"{key}.{number}" if derived else f"{key}-{number:03d}"
 
 
 def append_entry(
-    cfg: Config, folder: str, feature: str, req_id: str, text: str, status: str = "draft"
+    cfg: Config,
+    folder: str,
+    feature: str,
+    req_id: str,
+    text: str,
+    status: str = "draft",
+    source: str | None = None,
 ) -> Path:
     path = cfg.requirements_dir / folder / f"{feature}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,5 +165,21 @@ def append_entry(
     else:
         body = f"# {feature.replace('-', ' ').capitalize()}\n"
     body += f"\n### {req_id}\n{text}\n\n- status: {status}\n"
+    if source:
+        body += f"- source: {source}\n"
     path.write_text(body, encoding="utf-8")
     return path
+
+
+def set_meta(entry: Entry, key: str, value: str) -> None:
+    """Rewrite one metadata line of an entry in its file, adding it if absent."""
+    lines = entry.file.read_text(encoding="utf-8").split("\n")
+    new = f"- {key}: {value}"
+    if key in entry.meta_lines:
+        lines[entry.meta_lines[key] - 1] = new
+    elif entry.meta_lines:
+        lines.insert(max(entry.meta_lines.values()), new)
+    else:
+        lines[entry.text_end : entry.text_end] = ["", new]
+    entry.file.write_text("\n".join(lines), encoding="utf-8")
+    entry.meta[key] = value

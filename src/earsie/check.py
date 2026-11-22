@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import store
+from . import sources, store
 from .config import Config
 from .ears import Parsed, parse
 from .model import ERROR, OFF, WARNING, Finding
@@ -108,6 +108,20 @@ def _format_findings(entry: store.Entry, cfg: Config, duplicates: set[str]) -> l
             )
         elif src and src.group(1) != base:
             error("format-source", f"ID {entry.id} does not match its source {src.group(1)}.")
+        elif src and sources.drift(cfg, base, src.group(2)) == sources.CHANGED:
+            severity = cfg.rule_severity.get("source-changed", WARNING)
+            if severity != OFF:
+                message = (
+                    f"Issue {base} changed after this requirement was written; "
+                    f"review it with 'earsie trace {entry.id}'."
+                )
+                out.append(Finding("source-changed", severity, message))
+        if m.group(1) in cfg.prefixes:
+            error(
+                "format-id",
+                f"Issue team key '{m.group(1)}' is also a component prefix; rename the prefix "
+                "in earsie.toml so issue-derived and component IDs cannot be confused.",
+            )
     else:
         if m.group(1) not in cfg.prefixes:
             declared = ", ".join(sorted(cfg.prefixes)) or "none"
