@@ -50,11 +50,42 @@ class Snapshot:
         return f"{self.title}\n\n{self.description}".rstrip() + "\n"
 
 
+SECTION_TITLE = "Requirements (EARS)"
+_SECTION = re.compile(rf"^#{{1,6}}[ \t]+{re.escape(SECTION_TITLE)}[ \t]*$", re.M)
+_ANY_HEADING = re.compile(r"^#{1,6}[ \t]+\S", re.M)
+
+
+def strip_section(description: str) -> str:
+    """The description without the requirements section that `earsie export` writes."""
+    text = description.replace("\r\n", "\n")
+    m = _SECTION.search(text)
+    if not m:
+        return text
+    following = _ANY_HEADING.search(text, m.end())
+    parts = [text[: m.start()].rstrip(), text[following.start() :].strip() if following else ""]
+    return "\n\n".join(p for p in parts if p)
+
+
+def render_section(requirements: list[tuple[str, str]]) -> str:
+    lines = [f"## {SECTION_TITLE}", ""]
+    # A plain numbered list: the full ID would make the tracker link the issue to itself.
+    lines += [f"{n}. {text}" for n, (_, text) in enumerate(requirements, 1)]
+    return "\n".join(lines) + "\n"
+
+
+def with_section(description: str, section: str) -> str:
+    """The description with its requirements section replaced, or added at the end."""
+    base = strip_section(description).strip()
+    return (f"{base}\n\n" if base else "") + section.strip() + "\n"
+
+
 def content_hash(title: str, description: str) -> str:
-    """Hash of what a requirement is written from: the title and description."""
-    body = "\n".join(
-        line.rstrip() for line in description.replace("\r\n", "\n").strip().split("\n")
-    )
+    """Hash of what a requirement is written from: the title and description.
+
+    The exported requirements section is left out, so publishing requirements
+    back to an issue does not make them look out of date.
+    """
+    body = "\n".join(line.rstrip() for line in strip_section(description).strip().split("\n"))
     return hashlib.sha256(f"{title.strip()}\n\n{body}".encode()).hexdigest()
 
 

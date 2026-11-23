@@ -180,3 +180,83 @@ def test_approve_and_deprecate(repo):
     assert "PLAT-002: draft -> deprecated" in run("deprecate", "PLAT-002").output
     data = json.loads(run("check", "--json").output)
     assert [r["status"] for r in data["requirements"]] == ["approved", "deprecated", "approved"]
+
+
+def test_export_needs_approved_requirements(repo):
+    imp(ISSUE)
+    add("--text", SENTENCE)
+    r = run("export", "ENG-12")
+    assert r.exit_code == 1 and "1 still draft" in r.output
+    assert run("export", "ENG-99").exit_code == 1
+
+
+def test_export_section_and_description(repo):
+    imp(ISSUE)
+    add("--text", SENTENCE)
+    add("--response", "log each refund")
+    add("--response", "email the customer a receipt")
+    run("approve", "ENG-12.1", "ENG-12.3")
+
+    section = run("export", "ENG-12").output
+    assert section == (
+        "## Requirements (EARS)\n\n"
+        f"1. {SENTENCE}\n"
+        "2. The billing app shall email the customer a receipt.\n"
+    )
+    full = run("export", "ENG-12", "--description").output
+    assert full == "Refunds over 500 EUR need a manager.\n\n" + section
+
+    data = json.loads(run("export", "ENG-12", "--json").output)
+    assert [r["id"] for r in data["requirements"]] == ["ENG-12.1", "ENG-12.3"]
+    assert data["description"] == full and data["source_changed"] == []
+
+
+def test_publishing_the_section_does_not_cause_drift(repo):
+    imp(ISSUE)
+    add("--text", SENTENCE)
+    run("approve", "ENG-12.1")
+    published = run("export", "ENG-12", "--description").output
+
+    r = imp(ISSUE | {"description": published.replace("\n", "\r\n")})
+    assert "ENG-12  unchanged" in r.output and "review needed" not in r.output
+    assert json.loads(run("check", "--json").output)["summary"]["warnings"] == 0
+
+    # exporting again replaces the section instead of adding a second one
+    add("--response", "log each refund")
+    run("approve", "ENG-12.2")
+    again = run("export", "ENG-12", "--description").output
+    assert again.count("## Requirements (EARS)") == 1
+    assert (
+        "\n2. The billing app shall log each refund.\n" in again
+        and "ENG-12" not in again
+        and again.startswith("Refunds over 500 EUR need a manager.\n\n")
+    )
+
+
+def test_section_in_the_middle_is_replaced_and_real_changes_still_drift(repo):
+    from earsie import sources
+
+    text = "Intro.\n\n## Requirements (EARS)\n\n- **X-1.1** old\n\n## Notes\n\nKeep me.\n"
+    assert sources.strip_section(text) == "Intro.\n\n## Notes\n\nKeep me."
+    assert sources.with_section(text, "## Requirements (EARS)\n\n- new\n") == (
+        "Intro.\n\n## Notes\n\nKeep me.\n\n## Requirements (EARS)\n\n- new\n"
+    )
+
+    imp(ISSUE)
+    add("--text", SENTENCE)
+    run("approve", "ENG-12.1")
+    published = run("export", "ENG-12", "--description").output
+    r = imp(ISSUE | {"description": published.replace("500 EUR need", "300 EUR need")})
+    assert "review needed: ENG-12.1" in r.output
+    r = run("export", "ENG-12")
+    assert r.exit_code == 0 and "the issue changed after these were written: ENG-12.1" in r.output
+
+
+def test_export_description_needs_a_snapshot(repo):
+    imp(ISSUE)
+    add("--text", SENTENCE)
+    run("approve", "ENG-12.1")
+    for f in (repo / "sources" / "linear").iterdir():
+        f.unlink()
+    assert run("export", "ENG-12").exit_code == 0
+    assert run("export", "ENG-12", "--description").exit_code == 2

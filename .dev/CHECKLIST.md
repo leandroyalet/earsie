@@ -25,11 +25,17 @@ Each item is done only when it has a test (named in brackets) or a recorded manu
 - [x] Packaged install: wheel built and run in an isolated environment with
       `uvx --from <repo> earsie` (init, new, check; skill file present). Manual run.
 
+- [x] Publishing approved requirements back to the issue: `earsie export`, with the exported
+      section ignored by the content hash [test_sources: test_export_*,
+      test_publishing_the_section_does_not_cause_drift]
+
 ## Blocked on the Linear connection (needs a new Claude Code session)
 
 - [ ] One real `get_issue` call; adjust `sources.normalize` and the skill's import step to
       the actual output; add a test using that output as a fixture
 - [ ] Run the skill end to end on a real issue and tune its wording
+- [ ] Publish once for real: confirm which MCP tool updates a description, and whether
+      Linear reformats Markdown on save (if it does, a publish shows up as a content change)
 
 ## Known limits, not planned for this version
 

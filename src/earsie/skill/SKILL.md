@@ -12,10 +12,12 @@ sentences, `earsie` decides whether they pass.
 
 ## Hard rules
 
-- **Linear is read-only.** Use only tools that read (get or list issues). Never
-  call a tool that creates, updates, comments on or deletes anything in Linear,
-  even if asked to "sync" or "update the ticket"; say that this workflow is
-  read-only instead.
+- **One kind of write to Linear, and only on request.** When the user asks to
+  publish or update an issue, you may replace that issue's description with the
+  exact output of `earsie export <ISSUE> --description` (see "Publishing to
+  Linear"). Nothing else: never create, delete, comment on, re-title, re-assign
+  or change the state of anything in Linear, and never publish on your own
+  initiative.
 - **You write drafts only.** Never run `earsie approve` or
   `earsie trace --reviewed`, and never edit a `- status:` line or the hash on a
   `- source:` line by hand. Approving and marking a changed issue as reviewed
@@ -124,6 +126,35 @@ to see what changed, then tell the user which requirements are affected and
 propose new wording where the change matters. Clearing the flag
 (`earsie trace <ID> --reviewed`) is the user's action.
 
+## Publishing to Linear
+
+Only when the user asks to publish or update a specific issue. Only approved
+requirements are published; you still never approve anything yourself.
+
+1. Fetch the issue again and `earsie import` it, so the snapshot holds the
+   current description. If the import says "source changed, review needed",
+   stop and show the user `earsie trace <ISSUE>` before going further.
+2. Build the new description:
+
+   ```sh
+   earsie export <ISSUE> --description
+   ```
+
+   It is the current description with a "Requirements (EARS)" section replaced
+   or added at the end. If the command fails because nothing is approved, tell
+   the user which requirements are still drafts and stop.
+3. Show the user the section that will be written, then update the issue's
+   description in Linear with the command's output, unchanged. Do not reword,
+   reorder or reformat any part of it, including the text outside the section.
+4. Fetch the issue once more and `earsie import` it. It should report
+   "unchanged": the requirements section is ignored when comparing content. If
+   it reports a change instead, Linear reformatted the description on save;
+   show the user `earsie trace <ISSUE>` and let them decide.
+
+If the Linear connection has no tool for updating an issue, it is the
+read-only endpoint: print `earsie export <ISSUE>` for the user to paste and
+say why.
+
 ## Other commands
 
 ```sh
@@ -131,5 +162,6 @@ earsie check                    # everything; exit code 1 if any error
 earsie check <path> --json
 earsie list --by pattern        # or component, feature, status, source
 earsie trace ENG-123 --json
+earsie export ENG-123           # approved requirements as a Markdown section
 earsie move <ID> -c <component> -f <feature>   # keeps the ID
 ```

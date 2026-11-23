@@ -107,24 +107,49 @@ earsie trace ENG-123.1 --reviewed
 in the requirements repo. It teaches Claude Code the loop: fetch an issue,
 `earsie import` it, draft EARS sentences, `earsie check` each one, and add them
 with `earsie new --source`. Claude Code only writes drafts; approving, and
-marking a changed issue as reviewed, stay with you.
+marking a changed issue as reviewed, stay with you. When you ask it to publish
+an issue, it writes the approved requirements back to the issue's description.
 
 After upgrading `earsie`, refresh the skill with `earsie init --update-skill`.
 
-### Linear, read-only
+### Publishing approved requirements
 
-Claude Code reads Linear through Linear's MCP server. Two settings on Linear's
-side make the connection read-only, so no local configuration can cause a write:
+```sh
+earsie export ENG-123                 # the section, to paste by hand
+earsie export ENG-123 --description   # the whole description, section replaced or added
+```
+
+The section lists the approved requirements derived from the issue under a
+"Requirements (EARS)" heading, placed at the end of the description. `earsie`
+does not contact Linear: you paste the text, or Claude Code saves it through
+the Linear MCP server. The section is ignored when issue content is compared,
+so publishing does not flag the requirements as out of date.
+
+### Connecting Linear
+
+Claude Code reaches Linear through Linear's MCP server. What it can do there is
+decided on Linear's side, by the endpoint and by the key's permissions:
+
+| Mode | Endpoint | Key permissions |
+|---|---|---|
+| Read-only | `https://mcp.linear.app/mcp/readonly` | Read |
+| Read and publish | `https://mcp.linear.app/mcp` | Read, Write |
+
+Updating an issue's description needs the Write permission, which also allows
+other changes; the skill limits Claude Code to replacing the description with
+`earsie export` output, and only when you ask. Restrict the key to the teams
+you need in either mode. The steps below use the read-only endpoint; for
+publishing, use the other URL and a key with Write.
 
 1. In Linear, open Settings > Account > Security & Access and create a personal
-   API key with only the **Read** permission, restricted to the teams you need.
+   API key with the permissions for your mode, restricted to the teams you need.
 2. Export it in your shell profile:
 
    ```sh
    export LINEAR_API_KEY=lin_api_...
    ```
 
-3. Add Linear's read-only endpoint to Claude Code. The single quotes matter:
+3. Add the endpoint to Claude Code. The single quotes matter:
    they store the variable's name, not the key, in Claude Code's configuration.
 
    ```sh

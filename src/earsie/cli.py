@@ -624,4 +624,62 @@ def add_component(
     typer.echo(f"Added component {comp.folder} ({comp.prefix}, '{comp.subjects[0]}')")
 
 
+# ---------------------------------------------------------------- export
+
+
+@app.command()
+def export(
+    issue: Annotated[str, typer.Argument(metavar="ISSUE", help="Issue ID, e.g. ENG-123.")],
+    description: Annotated[
+        bool,
+        typer.Option(
+            "--description",
+            help="Print the whole issue description with the requirements section "
+            "replaced or added, ready to save back to the tracker.",
+        ),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Print the approved requirements of an issue as Markdown for the tracker.
+
+    earsie does not contact the tracker; whoever runs this saves the text there.
+    """
+    cfg = _load()
+    derived = [e for e in store.load_all(cfg)[0] if e.source and e.source[0] == issue]
+    approved = sorted(
+        (e for e in derived if e.meta.get("status") == "approved"),
+        key=lambda e: int(store.ID_RE.match(e.id).group(3) or 0),
+    )
+    if not approved:
+        drafts = sum(e.meta.get("status") == "draft" for e in derived)
+        hint = f" ({drafts} still draft; approve them first)" if drafts else ""
+        typer.echo(f"error: no approved requirements are derived from {issue}{hint}", err=True)
+        raise typer.Exit(1)
+
+    section = sources.render_section([(e.id, e.text) for e in approved])
+    snap = sources.load(cfg, issue)
+    if description and snap is None:
+        raise _fail(f"no snapshot for {issue}; import the issue first with 'earsie import'")
+    full = sources.with_section(snap.description, section) if snap else None
+    stale = [e.id for e in approved if sources.drift(cfg, *e.source) == sources.CHANGED]
+    if stale:
+        typer.echo(
+            f"warning: the issue changed after these were written: {', '.join(stale)}. "
+            f"Review with 'earsie trace {issue}'.",
+            err=True,
+        )
+
+    if as_json:
+        out = {
+            "issue": issue,
+            "requirements": [{"id": e.id, "text": e.text} for e in approved],
+            "section": section,
+            "description": full,
+            "source_changed": stale,
+        }
+        typer.echo(json.dumps(out, indent=2))
+    else:
+        typer.echo(full if description else section, nl=False)
+
+
 assert set(PATTERNS) == set(_SLOT_PROMPTS)
