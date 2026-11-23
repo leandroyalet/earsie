@@ -2,9 +2,10 @@ import pytest
 
 from earsie.ears import build, parse
 
-SUBJECTS = ["the control system", "the platform", "the billing app"]
+SUBJECTS = ["the control system", "the engine control system", "the platform", "the billing app"]
 
-# Example requirements adapted from the EARS paper (Mavin et al., RE'09).
+# Example requirements quoted from the EARS paper (Mavin, Wilkinson, Harwood and Novak,
+# "Easy Approach to Requirements Syntax (EARS)", RE'09), sections 4.2 to 4.7.
 PAPER = [
     ("The control system shall prevent engine overspeed.", "ubiquitous"),
     (
@@ -19,7 +20,12 @@ PAPER = [
     ),
     (
         "While the aircraft is in-flight, the control system shall maintain engine "
-        "fuel flow above XX lbs/sec.",
+        "fuel flow above XXlbs/sec.",
+        "state-driven",
+    ),
+    (
+        "During thrust reverser door translation, the control system shall limit thrust "
+        "to minimum idle.",
         "state-driven",
     ),
     (
@@ -33,6 +39,43 @@ PAPER = [
         "system shall enable deployment of the thrust reverser.",
         "complex",
     ),
+    (
+        "While the aircraft is in-flight, if reverse thrust is commanded, then the "
+        "control system shall inhibit thrust reverser deployment.",
+        "complex",
+    ),
+    (
+        "When selecting idle setting, if aircraft data is unavailable, then the control "
+        "system shall select Approach Idle.",
+        "complex",
+    ),
+]
+
+# Interpreted requirements from Table 1 of the paper, with the quality rules they trigger.
+PAPER_TABLE = [
+    (
+        "The Engine Control System shall not cause unacceptable thrust or power oscillations.",
+        "ubiquitous",
+        ["negative-ubiquitous"],
+    ),
+    (
+        "When the Engine Control System changes operational mode, the Engine Control System "
+        "shall maintain the engine within approved operational limits.",
+        "event-driven",
+        [],
+    ),
+    (
+        "If a single Failure leads to deficient Aircraft-Supplied Data, then the Engine "
+        "Control System shall not cause a Hazardous Engine Effect.",
+        "unwanted-behaviour",
+        [],
+    ),
+    (
+        "While in a Full-Up Configuration, the Engine Control System shall be Essentially "
+        "Single Fault Tolerant with respect to LOTC/LOPC event.",
+        "state-driven",
+        [],
+    ),
 ]
 
 
@@ -42,6 +85,22 @@ def test_paper_examples_conform(text, pattern):
     assert p.findings == []
     assert p.pattern == pattern
     assert p.subject.lower() == "the control system"
+
+
+@pytest.mark.parametrize(("text", "pattern", "_quality"), PAPER_TABLE)
+def test_paper_table_conforms(text, pattern, _quality):
+    p = parse(text, SUBJECTS)
+    assert p.findings == []
+    assert p.pattern == pattern
+    assert p.subject.lower() == "the engine control system"
+
+
+def test_during_is_an_alias_of_while():
+    p = parse("During start-up, when a fault occurs, the platform shall stop.", SUBJECTS)
+    assert p.findings == []
+    assert [k for k, _ in p.clauses] == ["while", "when"]
+    both = parse("While idle, during start-up, the platform shall stop.", SUBJECTS)
+    assert [f.rule for f in both.findings] == ["ears-clause-order"]
 
 
 def rules(text):

@@ -93,7 +93,10 @@ the <subject> shall <response>.
 - The modal verb is always `shall`.
 - Clauses are separated by commas and appear in the order Where, While, When,
   If. `If` always takes `then`. Join several conditions of the same kind with
-  "and" inside one clause.
+  "and" inside one clause. `During` may replace `While` where it reads better.
+- Conditions go before the subject, never after `shall`: write "When the order
+  ships, the platform shall send the invoice", not "the platform shall send the
+  invoice when the order ships".
 - For each triggered behaviour, consider whether the issue also describes what
   happens when it fails; that is a separate `If ... then` requirement.
 
@@ -128,4 +131,5 @@ earsie check                    # everything; exit code 1 if any error
 earsie check <path> --json
 earsie list --by pattern        # or component, feature, status, source
 earsie trace ENG-123 --json
+earsie move <ID> -c <component> -f <feature>   # keeps the ID
 ```

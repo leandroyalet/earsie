@@ -37,6 +37,7 @@ class Entry:
     meta: dict[str, str] = field(default_factory=dict)
     meta_lines: dict[str, int] = field(default_factory=dict)
     text_end: int = 0
+    end: int = 0  # last line of the entry, including its notes
 
     @property
     def source(self) -> tuple[str, str] | None:
@@ -65,6 +66,8 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
 
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if h := _HEADING.match(line):
+            if current is not None:
+                current.end = lineno - 1
             close()
             current, text_lines, stage = None, [], "text"
             if len(h.group(1)) == 3:
@@ -90,7 +93,7 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
         stripped = line.strip()
         meta = _META.match(stripped)
         if stage == "text":
-            if meta and text_lines:
+            if meta:
                 stage = "meta"
             elif stripped:
                 text_lines.append(stripped)
@@ -107,6 +110,8 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
                 current.meta_lines[meta.group(1)] = lineno
             elif stripped:
                 stage = "notes"
+    if current is not None:
+        current.end = lineno
     close()
     return entries, problems
 
@@ -183,3 +188,22 @@ def set_meta(entry: Entry, key: str, value: str) -> None:
         lines[entry.text_end : entry.text_end] = ["", new]
     entry.file.write_text("\n".join(lines), encoding="utf-8")
     entry.meta[key] = value
+
+
+def move_entry(cfg: Config, entry: Entry, folder: str, feature: str) -> Path:
+    """Move an entry, with its metadata and notes, to another feature file. The ID is kept."""
+    target = cfg.requirements_dir / folder / f"{feature}.md"
+    if target.resolve() == entry.file.resolve():
+        return target
+    lines = entry.file.read_text(encoding="utf-8").split("\n")
+    block = "\n".join(lines[entry.line - 1 : entry.end]).strip("\n")
+    rest = "\n".join(lines[: entry.line - 1] + lines[entry.end :])
+    entry.file.write_text(re.sub(r"\n{3,}", "\n\n", rest).rstrip("\n") + "\n", encoding="utf-8")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        body = target.read_text(encoding="utf-8").rstrip("\n") + "\n"
+    else:
+        body = f"# {feature.replace('-', ' ').capitalize()}\n"
+    target.write_text(f"{body}\n{block}\n", encoding="utf-8")
+    return target

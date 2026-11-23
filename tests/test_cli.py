@@ -137,3 +137,97 @@ def test_init_installs_the_skill_and_can_refresh_it(repo):
 def test_update_skill_needs_a_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert run("init", "--update-skill").exit_code == 2
+
+
+def test_template_lists_every_configurable_rule(repo):
+    from earsie.rules import QUALITY_RULES
+
+    template = (repo / "earsie.toml").read_text()
+    for rule in (*QUALITY_RULES, "source-changed"):
+        assert f'# {rule} = "warning"' in template
+
+
+def test_misplaced_clause_is_reported_by_check(repo):
+    r = run("check", "--text", "The platform shall send the invoice when the order ships.")
+    assert r.exit_code == 0 and "misplaced-clause" in r.output
+
+
+def test_move_keeps_id_metadata_and_notes(repo):
+    run("new", "-c", "platform", "-f", "login", "--response", "hash each password")
+    run("new", "-c", "platform", "-f", "login", "--response", "log each sign-in")
+    run("new", "-c", "platform", "-f", "login", "--response", "expire each session after 8 hours")
+    src = repo / "requirements" / "platform" / "login.md"
+    src.write_text(src.read_text().replace(
+        "log each sign-in.\n\n- status: draft\n",
+        "log each sign-in.\n\n- status: draft\n\nAgreed with security.\n",
+    ))  # fmt: skip
+
+    r = run("move", "PLAT-002", "PLAT-404", "-c", "billing-app", "-f", "Audit Trail")
+    assert r.exit_code == 1
+    assert (
+        "PLAT-002: requirements/platform/login.md -> requirements/billing-app/audit-trail.md"
+        in (r.output)
+    )
+    assert "PLAT-404: not found" in r.output
+    assert (repo / "requirements" / "billing-app" / "audit-trail.md").read_text() == (
+        "# Audit trail\n\n### PLAT-002\nThe platform shall log each sign-in.\n\n"
+        "- status: draft\n\nAgreed with security.\n"
+    )
+    assert src.read_text() == (
+        "# Login\n\n### PLAT-001\nThe platform shall hash each password.\n\n- status: draft\n\n"
+        "### PLAT-003\nThe platform shall expire each session after 8 hours.\n\n- status: draft\n"
+    )
+    assert "already in" in run("move", "PLAT-002", "-c", "billing-app", "-f", "audit-trail").output
+    assert run("move", "PLAT-001", "-c", "nope", "-f", "x").exit_code == 2
+    assert json.loads(run("check", "--json").output)["summary"]["errors"] == 0
+    # the moved ID is not handed out again
+    assert "PLAT-004" in run("new", "-c", "platform", "-f", "login", "--response", "log it").output
+
+
+def test_add_component(repo):
+    r = run("add-component", "mobile-app:MOB:the mobile app")
+    assert r.exit_code == 0, r.output
+    assert (repo / "requirements" / "mobile-app").is_dir()
+    toml = (repo / "earsie.toml").read_text()
+    assert toml.index('folder = "mobile-app"') < toml.index("[rules]")
+    r = run("new", "-c", "mobile-app", "-f", "home", "--response", "show the balance")
+    assert r.exit_code == 0 and "MOB-001" in r.output
+    assert "The mobile app shall show the balance." in r.output
+
+    assert run("add-component", "mobile-app:MOB2:the app").exit_code == 2
+    assert run("add-component", "tablet:MOB:the tablet app").exit_code == 2
+    assert run("add-component", "Bad Name:X:the x").exit_code == 2
+    assert (repo / "earsie.toml").read_text() == toml
+
+
+def test_add_component_refuses_a_team_key_in_use(repo):
+    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T"}))
+    run("new", "-c", "platform", "-f", "x", "--source", "ENG-1", "--response", "log each event")
+    r = run("add-component", "engine:ENG:the engine")
+    assert r.exit_code == 2 and "team key" in r.output
+
+
+def test_entry_with_metadata_but_no_sentence(repo):
+    f = repo / "requirements" / "platform" / "login.md"
+    f.write_text("# Login\n\n### PLAT-001\n\n- status: draft\n")
+    data = json.loads(run("check", "--json").output)
+    req = data["requirements"][0]
+    assert req["text"] == "" and req["status"] == "draft"
+    assert [x["rule"] for x in req["findings"]] == ["format-sentence"]
+
+
+def test_multi_line_sentence_crlf_and_no_trailing_newline(repo):
+    f = repo / "requirements" / "platform" / "login.md"
+    f.write_bytes(
+        b"# Login\r\n\r\n### PLAT-001\r\nWhen a user signs in,\r\n"
+        b"the platform shall record the sign-in time.\r\n\r\n- status: draft"
+    )
+    data = json.loads(run("check", "--json").output)
+    assert data["summary"] == {"checked": 1, "errors": 0, "warnings": 0}
+    assert data["requirements"][0]["text"] == (
+        "When a user signs in, the platform shall record the sign-in time."
+    )
+    assert run("approve", "PLAT-001").exit_code == 0
+    data = json.loads(run("check", "--json").output)
+    assert data["requirements"][0]["status"] == "approved"
+    assert data["summary"]["errors"] == 0

@@ -171,6 +171,8 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
         '# negative-ubiquitous = "warning"',
         '# pronoun = "warning"',
         '# passive-voice = "warning"',
+        '# misplaced-clause = "warning"',
+        '# source-changed = "warning"',
         "",
         "[vague_terms]",
         "# Words added to, or removed from, the built-in vague-term list.",
@@ -179,3 +181,35 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+def add_component(root: Path, component: Component) -> None:
+    """Append a [[components]] block to earsie.toml, keeping the rest of the file as written."""
+    path = root / CONFIG_NAME
+    cfg = load(root)
+    if cfg.component(component.folder):
+        raise ConfigError(f"component folder '{component.folder}' already exists")
+    if component.prefix in cfg.prefixes:
+        raise ConfigError(f"component prefix '{component.prefix}' is already used")
+    q = json.dumps
+    block = [
+        "[[components]]",
+        f"folder = {q(component.folder)}",
+        f"prefix = {q(component.prefix)}",
+        f"subjects = [{', '.join(q(s) for s in component.subjects)}]",
+        "repos = []",
+        "",
+    ]
+    lines = path.read_text(encoding="utf-8").split("\n")
+    # Before the first table that is not a component, so the blocks stay together.
+    at = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("[") and not line.startswith(("[[components]]", "[product]"))
+        ),
+        len(lines),
+    )
+    lines[at:at] = block
+    path.write_text("\n".join(lines), encoding="utf-8")
+    load(root)  # fail loudly if the result is not valid

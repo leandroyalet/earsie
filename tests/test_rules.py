@@ -2,7 +2,7 @@ import pytest
 
 from earsie.ears import parse
 from earsie.rules import QUALITY_RULES, quality
-from tests.test_ears import PAPER, SUBJECTS
+from tests.test_ears import PAPER, PAPER_TABLE, SUBJECTS
 
 
 def rules(text, **kw):
@@ -66,3 +66,65 @@ def test_vague_list_is_editable():
     assert rules(text, vague_ignore=["simple"]) == []
     found = quality(parse(text, SUBJECTS), vague_extra=["snappy"])
     assert "'snappy'" in found[0].message and "'simple'" in found[0].message
+
+
+@pytest.mark.parametrize(("text", "_pattern", "expected"), PAPER_TABLE)
+def test_paper_table_quality(text, _pattern, expected):
+    assert rules(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The platform shall send the invoice when the order ships.",
+        "While the door is open when the alarm sounds, the platform shall lock the vault.",
+        "When a card is inserted if the card is expired, the platform shall reject the card.",
+    ],
+)
+def test_misplaced_clause(text):
+    found = quality(parse(text, SUBJECTS))
+    assert [f.rule for f in found] == ["misplaced-clause"]
+    assert found[0].confidence == "low"
+
+
+def test_properly_separated_clauses_are_not_misplaced():
+    assert rules("While the door is open, when the alarm sounds, the platform shall lock it.") == [
+        "pronoun"
+    ]
+    assert rules("Where a reader is fitted, the platform shall show where the files live.") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The platform shall show the summary and report.",
+        "The platform shall store the name and address.",
+        "The platform shall keep an audit log and record of changes.",
+        "When a job ends, the platform shall publish the result, status and log.",
+    ],
+)
+def test_nouns_that_look_like_verbs_are_not_joined_actions(text):
+    assert rules(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The platform shall save the order and log the event.",
+        "The platform shall validate the token, then notify admins.",
+        "The platform shall close the session or lock 2 accounts.",
+    ],
+)
+def test_joined_actions_are_still_found(text):
+    assert rules(text) == ["joined-response"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "When a user signs out, the platform shall clear the session cache.",
+        "While in normal mode, the platform shall accept new orders.",
+    ],
+)
+def test_ordinary_words_are_not_vague(text):
+    assert rules(text) == []

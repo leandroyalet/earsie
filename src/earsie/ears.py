@@ -4,6 +4,8 @@ Accepted shape, with every clause optional and clauses separated by commas:
 
     Where <feature>, while <state>, when <trigger>, if <condition>, then
     the <subject> shall <response>.
+
+"During" is accepted in place of "While".
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ COMPLEX = "complex"
 
 _SHALL = re.compile(r"\bshall\b", re.I)
 _OTHER_MODAL = re.compile(r"\b(must|should|will|may|can)\b", re.I)
-_CLAUSE_START = re.compile(r"(?:^|,\s*)(where|while|when|if)\b", re.I)
+_CLAUSE_START = re.compile(r"(?:^|,\s*)(where|while|during|when|if)\b", re.I)
+# The paper allows "During" in place of "While" where it reads better.
+ALIASES = {"during": "while"}
 _THEN = re.compile(r",?\s*\bthen$", re.I)
 
 
@@ -118,7 +122,7 @@ def _parse_clauses(p: Parsed, preamble: str) -> None:
         return
 
     for i, m in enumerate(starts):
-        keyword = m.group(1).lower()
+        keyword = ALIASES.get(m.group(1).lower(), m.group(1).lower())
         end = starts[i + 1].start() if i + 1 < len(starts) else len(preamble)
         body = preamble[m.end() : end].strip().rstrip(",").strip()
         has_then = bool(_THEN.search(body))

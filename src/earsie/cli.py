@@ -205,6 +205,13 @@ def _choose(label: str, options: list[str], default: str | None = None) -> str:
         typer.echo(f"Choose 1-{len(options)} or type one of the options.")
 
 
+def _feature_name(feature: str) -> str:
+    feature = re.sub(r"[\s_]+", "-", feature.strip().lower()).removesuffix(".md")
+    if not store.FEATURE_RE.match(feature):
+        raise _fail(f"feature '{feature}' must be lower-case letters, digits and hyphens")
+    return feature
+
+
 @app.command()
 def new(
     component: Annotated[
@@ -251,9 +258,7 @@ def new(
         raise _fail(f"unknown component '{component}'; declared: {', '.join(folders)}")
 
     feature = feature or typer.prompt("Feature (file name, e.g. login)")
-    feature = re.sub(r"[\s_]+", "-", feature.strip().lower()).removesuffix(".md")
-    if not store.FEATURE_RE.match(feature):
-        raise _fail(f"feature '{feature}' must be lower-case letters, digits and hyphens")
+    feature = _feature_name(feature)
 
     slots = {"where": where, "while": while_, "when": when, "if": if_}
     if text is not None:
@@ -560,6 +565,63 @@ def approve(ids: Annotated[list[str], typer.Argument(metavar="ID...")]) -> None:
 def deprecate(ids: Annotated[list[str], typer.Argument(metavar="ID...")]) -> None:
     """Mark requirements as deprecated."""
     _set_status(ids, "deprecated")
+
+
+# ---------------------------------------------------------------- move / add-component
+
+
+@app.command()
+def move(
+    ids: Annotated[list[str], typer.Argument(metavar="ID...")],
+    component: Annotated[str, typer.Option("--component", "-c", help="Target component folder.")],
+    feature: Annotated[str, typer.Option("--feature", "-f", help="Target feature file name.")],
+) -> None:
+    """Move requirements to another feature file. IDs, metadata and notes are kept."""
+    cfg = _load()
+    if cfg.component(component) is None:
+        folders = ", ".join(c.folder for c in cfg.components)
+        raise _fail(f"unknown component '{component}'; declared: {folders}")
+    feature = _feature_name(feature)
+    failed = False
+    for req_id in ids:
+        matches = [e for e in store.load_all(cfg)[0] if e.id == req_id]
+        if len(matches) != 1:
+            problem = "not found" if not matches else "used by more than one requirement"
+            typer.echo(f"{req_id}: {problem}", err=True)
+            failed = True
+            continue
+        origin = matches[0].file
+        target = store.move_entry(cfg, matches[0], component, feature)
+        if target.resolve() == origin.resolve():
+            typer.echo(f"{req_id}: already in {target.relative_to(cfg.root)}")
+        else:
+            typer.echo(
+                f"{req_id}: {origin.relative_to(cfg.root)} -> {target.relative_to(cfg.root)}"
+            )
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command("add-component")
+def add_component(
+    spec: Annotated[str, typer.Argument(metavar="FOLDER:PREFIX:SUBJECT")],
+) -> None:
+    """Declare a new component in earsie.toml, e.g. "mobile-app:MOB:the mobile app"."""
+    cfg = _load()
+    comp = _parse_component(spec)
+    team_keys = {
+        m.group(1)
+        for e in store.load_all(cfg)[0]
+        if (m := store.ID_RE.match(e.id)) and m.group(3) is not None
+    }
+    if comp.prefix in team_keys:
+        raise _fail(f"prefix '{comp.prefix}' is the team key of issues already used as sources")
+    try:
+        config.add_component(cfg.root, comp)
+    except config.ConfigError as e:
+        raise _fail(str(e)) from e
+    (cfg.requirements_dir / comp.folder).mkdir(parents=True, exist_ok=True)
+    typer.echo(f"Added component {comp.folder} ({comp.prefix}, '{comp.subjects[0]}')")
 
 
 assert set(PATTERNS) == set(_SLOT_PROMPTS)

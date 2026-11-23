@@ -69,6 +69,8 @@ earsie list --by pattern             # or feature, status, source
 earsie list --status draft -c platform --json
 earsie approve PLAT-001 PLAT-002     # refused for a requirement with errors
 earsie deprecate PLAT-003
+earsie move PLAT-002 -c billing-app -f audit-trail   # ID, metadata and notes are kept
+earsie add-component "mobile-app:MOB:the mobile app"
 ```
 
 ## Issues from a tracker
@@ -147,7 +149,8 @@ the <subject> shall <response>.
 
 Every clause is optional. Clauses must be separated by commas and appear in
 that order, `If` needs `then`, the modal verb must be `shall`, and the subject
-must be a phrase declared in `earsie.toml`.
+must be a phrase declared in `earsie.toml`. `During` is accepted in place of
+`While`, as in the EARS paper.
 
 Quality rules (warnings by default; set each to `off`, `warning` or `error`
 under `[rules]` in `earsie.toml`):
@@ -162,9 +165,10 @@ under `[rules]` in `earsie.toml`):
 | `negative-ubiquitous` | `shall not` with no condition |
 | `pronoun` | "it", "they" in the response |
 | `passive-voice` | passive response with no actor |
+| `misplaced-clause` | a condition after `shall`, or two clauses with no comma between them |
 
-`joined-response` (action detection) and `passive-voice` are word-pattern
-heuristics and are reported as low confidence.
+`joined-response` (action detection), `passive-voice` and `misplaced-clause`
+are word-pattern heuristics and are reported as low confidence.
 
 ## Development
 
