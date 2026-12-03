@@ -231,3 +231,13 @@ def test_multi_line_sentence_crlf_and_no_trailing_newline(repo):
     data = json.loads(run("check", "--json").output)
     assert data["requirements"][0]["status"] == "approved"
     assert data["summary"]["errors"] == 0
+
+
+def test_format_version(repo):
+    toml = (repo / "earsie.toml").read_text()
+    assert "format = 1" in toml
+    (repo / "earsie.toml").write_text(toml.replace("format = 1", "format = 2"))
+    r = run("check")
+    assert r.exit_code == 2 and "newer earsie" in r.output
+    (repo / "earsie.toml").write_text(toml.replace("format = 1\n", ""))
+    assert run("check").exit_code == 0  # files from before the format key still load

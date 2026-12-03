@@ -63,7 +63,7 @@ def _terms(terms: Iterable[str]) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w-])(?:{alt})(?![\w-])", re.I)
 
 
-_SHALL = re.compile(r"\bshall\b", re.I)
+_SHALL = re.compile(r"(?<![\w-])shall(?![\w-])", re.I)
 _UNMEASURABLE = _terms(UNMEASURABLE)
 _ESCAPE = _terms(ESCAPE_CLAUSES)
 _PRONOUN = _terms(["it", "they", "them", "its", "their", "itself", "themselves"])
@@ -85,7 +85,7 @@ _NOUN_OR_VERB = frozenset(
 _OBJECT_START = re.compile(
     r"\s+(?:a|an|the|each|every|all|any|its|their|this|that|these|those|one|no|\d+)\b", re.I
 )
-_CLAUSE_WORD = re.compile(r"\b(when|while|during|if)\b", re.I)
+_CLAUSE_WORD = re.compile(r"(?<![\w-])(when|while|during|if)(?![\w-])", re.I)
 
 
 def _joined(response: str) -> re.Match[str] | None:

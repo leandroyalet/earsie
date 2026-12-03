@@ -9,6 +9,7 @@ from pathlib import Path
 from .model import ERROR, OFF, WARNING
 
 CONFIG_NAME = "earsie.toml"
+FORMAT = 1  # version of the earsie.toml and repo layout this earsie understands
 REQUIREMENTS_DIR = "requirements"
 FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]*$")
@@ -80,6 +81,15 @@ def load(root: Path) -> Config:
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}") from e
 
+    version = data.get("format", 1)
+    if not isinstance(version, int) or version < 1:
+        raise ConfigError(f"{path}: format must be a positive whole number")
+    if version > FORMAT:
+        raise ConfigError(
+            f"{path}: written for a newer earsie (format {version}, this one reads up to "
+            f"{FORMAT}); upgrade earsie"
+        )
+
     product = data.get("product", {})
     name = product.get("name")
     if not isinstance(name, str) or not name.strip():
@@ -136,6 +146,7 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
     q = json.dumps  # JSON strings are valid TOML basic strings
     lines = [
         "# earsie configuration. This file marks the root of a requirements repo.",
+        f"format = {FORMAT}",
         "",
         "# Where imported issue snapshots are stored. A path inside this repo (for",
         '# example "sources") is committed with it; a path outside the repo is not.',

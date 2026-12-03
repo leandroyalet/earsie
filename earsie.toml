@@ -1,0 +1,63 @@
+# earsie configuration. This file marks the root of a requirements repo.
+format = 1
+
+# Where imported issue snapshots are stored. A path inside this repo (for
+# example "sources") is committed with it; a path outside the repo is not.
+sources_dir = ".earsie/sources"
+
+[product]
+name = "earsie"
+# Subject phrases that refer to the whole product, allowed in any requirement.
+subjects = ["earsie"]
+
+# One block per component. `folder` is its directory under requirements/,
+# `prefix` is used for IDs of requirements with no source issue, and
+# `subjects` are the phrases allowed before "shall".
+[[components]]
+folder = "checker"
+prefix = "CHK"
+subjects = ["the checker", "the Gherkin checker", "the policy engine"]
+repos = []
+
+[[components]]
+folder = "tickets"
+prefix = "TKT"
+subjects = ["the ticket store"]
+repos = []
+
+[[components]]
+folder = "trackers"
+prefix = "TRK"
+subjects = ["the Linear adapter", "the GitHub adapter", "the tracker sync"]
+repos = []
+
+[[components]]
+folder = "cli"
+prefix = "CLI"
+subjects = ["the CLI"]
+repos = []
+
+[[components]]
+folder = "install"
+prefix = "INS"
+subjects = ["the installer"]
+repos = []
+
+[rules]
+# Quality rules can be set to "off", "warning" or "error".
+# EARS syntax and file-format rules are always errors.
+# vague-term = "warning"
+# multiple-shall = "warning"
+# joined-response = "warning"
+# unmeasurable = "warning"
+# escape-clause = "warning"
+# negative-ubiquitous = "warning"
+# pronoun = "warning"
+# passive-voice = "warning"
+# misplaced-clause = "warning"
+# source-changed = "warning"
+
+[vague_terms]
+# Words added to, or removed from, the built-in vague-term list.
+extra = []
+ignore = []

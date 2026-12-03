@@ -27,7 +27,7 @@ PATTERNS = {
 UBIQUITOUS = "ubiquitous"
 COMPLEX = "complex"
 
-_SHALL = re.compile(r"\bshall\b", re.I)
+_SHALL = re.compile(r"(?<![\w-])shall(?![\w-])", re.I)
 _OTHER_MODAL = re.compile(r"\b(must|should|will|may|can)\b", re.I)
 _CLAUSE_START = re.compile(r"(?:^|,\s*)(where|while|during|when|if)\b", re.I)
 # The paper allows "During" in place of "While" where it reads better.

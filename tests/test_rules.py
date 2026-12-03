@@ -128,3 +128,11 @@ def test_joined_actions_are_still_found(text):
 )
 def test_ordinary_words_are_not_vague(text):
     assert rules(text) == []
+
+
+def test_shall_inside_a_hyphenated_word_is_not_a_second_shall():
+    text = "If a sentence has no modal verb, then the platform shall report an ears-no-shall error."
+    assert rules(text) == []
+    assert rules("The platform shall log each ears-if-then error.") == []
+    p = parse("The no-shall flag shall be ignored by the platform.", SUBJECTS)
+    assert p.findings[0].rule == "ears-subject"  # 'no-shall' is not read as the modal verb
