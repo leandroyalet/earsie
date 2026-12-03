@@ -1,7 +1,7 @@
 import pytest
 
-from earsie.ears import parse
-from earsie.rules import QUALITY_RULES, quality
+from earsie.core.ears import parse
+from earsie.core.rules import QUALITY_RULES, quality
 from tests.test_ears import PAPER, PAPER_TABLE, SUBJECTS
 
 

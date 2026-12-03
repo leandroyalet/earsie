@@ -19,3 +19,8 @@ When the CLI allocates a requirement ID, the CLI shall use a number greater than
 When a check finds at least one error, the CLI shall exit with status 1.
 
 - status: draft
+
+### CLI-005
+If a tracker reports an error, then the CLI shall exit with status 3.
+
+- status: draft

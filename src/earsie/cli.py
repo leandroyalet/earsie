@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 from importlib import resources
@@ -10,10 +9,14 @@ from typing import Annotated
 
 import typer
 
-from . import config, linear, sources, store
-from .check import Report, Result, check_repo, check_sentence
-from .ears import ORDER, PATTERNS, build, parse
-from .model import ERROR, Finding
+from .core.ears import ORDER, PATTERNS, build
+from .core.model import ERROR, Finding
+from .providers.base import ProviderError
+from .services import requirements as reqs
+from .services import tickets as ticket_service
+from .services.check import Report, Result, check_repo, check_sentence
+from .storage import config, tickets
+from .storage import requirements as store
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -25,6 +28,11 @@ app = typer.Typer(
 def _fail(message: str) -> typer.Exit:
     typer.echo(f"error: {message}", err=True)
     return typer.Exit(2)
+
+
+def _provider_fail(error: ProviderError) -> typer.Exit:
+    typer.echo(f"error: {error}", err=True)
+    return typer.Exit(3)
 
 
 def _load() -> config.Config:
@@ -245,9 +253,9 @@ def new(
     cfg = _load()
     snapshot = None
     if source is not None:
-        snapshot = sources.load(cfg, source)
+        snapshot = tickets.load(cfg, source)
         if snapshot is None:
-            raise _fail(f"no snapshot for {source}; import the issue first with 'earsie import'")
+            raise _fail(f"no snapshot for {source}; fetch or import the ticket first")
     if not cfg.components:
         raise _fail("no components declared in earsie.toml")
     folders = [c.folder for c in cfg.components]
@@ -331,59 +339,48 @@ def import_(
     cfg = _load()
     try:
         raw = sys.stdin.read() if file is None or str(file) == "-" else file.read_text("utf-8")
-        snapshots = [sources.normalize(r) for r in sources.parse_payload(raw)]
-    except (sources.SourceError, OSError) as e:
+        items = [tickets.normalize(r) for r in tickets.parse_payload(raw)]
+        for t in items:
+            t.provider = tickets.provider_for(cfg, t.identifier)
+        _print_stored(cfg, ticket_service.store_all(cfg, items))
+    except (tickets.TicketError, OSError) as e:
         raise _fail(str(e)) from e
-    _store(cfg, snapshots)
 
 
-def _store(cfg: config.Config, snapshots: list[sources.Snapshot]) -> None:
-    for snap in snapshots:
-        key = sources.ISSUE_RE.match(snap.identifier).group(1)
-        if key in cfg.prefixes:
-            raise _fail(
-                f"{snap.identifier}: team key '{key}' is also a component prefix in earsie.toml; "
-                "rename the prefix so the two kinds of ID cannot be confused"
-            )
-
-    entries = store.load_all(cfg)[0]
-    for snap in snapshots:
-        outcome, previous = sources.save(cfg, snap)
-        typer.echo(f"{snap.identifier}  {outcome:<9}  {snap.title}")
-        stale = [
-            e.id
-            for e in entries
-            if e.source and e.source[0] == snap.identifier and not snap.hash.startswith(e.source[1])
-        ]
-        if stale:
-            typer.echo(f"  source changed, review needed: {', '.join(stale)}")
-            if outcome == "changed":
-                typer.echo(_indent(sources.diff(previous, snap), 4))
-    n = len(snapshots)
-    typer.echo(f"{n} issue{'s' if n != 1 else ''} stored in {sources.directory(cfg)}")
+def _print_stored(cfg: config.Config, results: list[ticket_service.Stored]) -> None:
+    for r in results:
+        typer.echo(f"{r.ticket.identifier}  {r.outcome:<9}  {r.ticket.title}")
+        if r.stale:
+            typer.echo(f"  source changed, review needed: {', '.join(r.stale)}")
+            if r.diff:
+                typer.echo(_indent(r.diff, 4))
+    n = len(results)
+    where = sorted({str(tickets.directory(cfg, r.ticket.provider)) for r in results})
+    typer.echo(f"{n} issue{'s' if n != 1 else ''} stored in {', '.join(where) or '-'}")
 
 
 @app.command()
 def fetch(
-    issues: Annotated[list[str], typer.Argument(help="Issue identifiers, for example ENG-123.")],
+    refs: Annotated[
+        list[str],
+        typer.Argument(metavar="TICKET...", help="ENG-123, BGH-7 or owner/repo#7."),
+    ],
+    children: Annotated[
+        bool, typer.Option("--children", help="Also fetch sub-tickets, recursively.")
+    ] = False,
 ) -> None:
-    """Read issues from Linear and store them, as `import` does.
+    """Read tickets from Linear or GitHub and store them, as `import` does.
 
-    Needs a Linear API key with the Read permission in LINEAR_API_KEY. Sends one
-    read-only query per issue; nothing in Linear is changed.
+    Linear needs LINEAR_API_KEY; GitHub needs GITHUB_TOKEN, GH_TOKEN or a
+    signed-in `gh`. Only reads; nothing in the tracker is changed.
     """
     cfg = _load()
-    key = os.environ.get(linear.KEY_VAR, "").strip()
-    if not key:
-        raise _fail(
-            f"{linear.KEY_VAR} is not set; create a personal API key in Linear "
-            "(Settings > Account > Security & Access) and export it"
-        )
     try:
-        snapshots = [sources.normalize(linear.fetch(i.strip().upper(), key)) for i in issues]
-    except sources.SourceError as e:
+        _print_stored(cfg, ticket_service.fetch(cfg, refs, children=children))
+    except tickets.TicketError as e:
         raise _fail(str(e)) from e
-    _store(cfg, snapshots)
+    except ProviderError as e:
+        raise _provider_fail(e) from e
 
 
 def _indent(text: str, by: int) -> str:
@@ -393,33 +390,10 @@ def _indent(text: str, by: int) -> str:
 # ---------------------------------------------------------------- trace
 
 
-def _link(cfg: config.Config, entry: store.Entry) -> dict:
-    """A requirement with the state of its source issue."""
-    row = {
-        "id": entry.id,
-        "status": entry.meta.get("status"),
-        "file": str(entry.file.relative_to(cfg.root)),
-        "line": entry.line,
-        "text": entry.text,
-        "source": None,
-        "source_state": None,
-        "diff": None,
-    }
-    if entry.source:
-        issue, recorded = entry.source
-        row["source"] = issue
-        row["source_state"] = state = sources.drift(cfg, issue, recorded)
-        if state == sources.CHANGED:
-            old = sources.load(cfg, issue, recorded)
-            if old:
-                row["diff"] = sources.diff(old, sources.load(cfg, issue))
-    return row
-
-
 _STATE_TEXT = {
-    sources.CURRENT: "source unchanged",
-    sources.CHANGED: "SOURCE CHANGED, review needed",
-    sources.MISSING: "snapshot not found",
+    tickets.CURRENT: "source unchanged",
+    tickets.CHANGED: "SOURCE CHANGED, review needed",
+    tickets.MISSING: "snapshot not found",
     None: "no source issue",
 }
 
@@ -436,26 +410,13 @@ def trace(
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
-    """Show the link between requirements and their source issue, and any drift."""
+    """Show the link between requirements and their source ticket, and any drift."""
     cfg = _load()
-    entries = store.load_all(cfg)[0]
-    selected = [e for e in entries if e.id == ident]
-    if selected:
-        issue = selected[0].source[0] if selected[0].source else None
-    else:
-        issue = ident
-        selected = [e for e in entries if e.source and e.source[0] == ident]
-        if not selected and sources.load(cfg, ident) is None:
-            raise _fail(f"'{ident}' is neither a requirement ID nor an imported issue")
-    snap = sources.load(cfg, issue) if issue else None
-
-    marked = []
-    if reviewed:
-        for e in selected:
-            if snap and e.source and sources.drift(cfg, *e.source) == sources.CHANGED:
-                store.set_meta(e, "source", f"{snap.identifier} @ {snap.short_hash}")
-                marked.append(e.id)
-    links = [_link(cfg, e) for e in selected]
+    try:
+        t = reqs.trace(cfg, ident, reviewed=reviewed)
+    except reqs.NotFoundError as e:
+        raise _fail(str(e)) from e
+    snap, issue, links, marked = t.ticket, t.key, t.links, t.marked
 
     if as_json:
         issue_data = None
@@ -468,6 +429,8 @@ def trace(
                     "url": snap.url,
                     "fetched_at": snap.fetched_at,
                     "hash": snap.short_hash,
+                    "parent": snap.parent,
+                    "children": snap.children,
                 }
         typer.echo(
             json.dumps({"issue": issue_data, "requirements": links, "reviewed": marked}, indent=2)
@@ -492,7 +455,7 @@ def trace(
         typer.echo(f"  {row['text']}")
         if row["diff"]:
             typer.echo(_indent(row["diff"], 4))
-        elif row["source_state"] == sources.CHANGED:
+        elif row["source_state"] == tickets.CHANGED:
             typer.echo("    The earlier snapshot is not available, so the change cannot be shown.")
     for req_id in marked:
         typer.echo(f"Marked {req_id} as reviewed against {snap.identifier} @ {snap.short_hash}")
@@ -502,12 +465,10 @@ def trace(
 
 # ---------------------------------------------------------------- list
 
-_VIEWS = ("component", "feature", "pattern", "status", "source")
-
 
 @app.command("list")
 def list_(
-    by: Annotated[str, typer.Option(help=f"Group by: {', '.join(_VIEWS)}.")] = "component",
+    by: Annotated[str, typer.Option(help=f"Group by: {', '.join(reqs.VIEWS)}.")] = "component",
     status: Annotated[str | None, typer.Option(help="Only this status.")] = None,
     component: Annotated[
         str | None, typer.Option("--component", "-c", help="Only this component folder.")
@@ -516,35 +477,21 @@ def list_(
 ) -> None:
     """List requirements grouped by component, feature, pattern, status or source issue."""
     cfg = _load()
-    if by not in _VIEWS:
-        raise _fail(f"--by must be one of: {', '.join(_VIEWS)}")
-
-    groups: dict[str, list[dict]] = {}
-    for entry in store.load_all(cfg)[0]:
-        parts = entry.file.relative_to(cfg.requirements_dir).with_suffix("").parts
-        row = _link(cfg, entry) | {
-            "component": parts[0] if len(parts) > 1 else None,
-            "feature": "/".join(parts),
-            "pattern": parse(entry.text, cfg.subjects).pattern if entry.text else None,
-        }
-        del row["diff"]
-        if status and row["status"] != status:
-            continue
-        if component and row["component"] != component:
-            continue
-        groups.setdefault(str(row[by] or f"(no {by})"), []).append(row)
+    if by not in reqs.VIEWS:
+        raise _fail(f"--by must be one of: {', '.join(reqs.VIEWS)}")
+    groups = reqs.grouped(cfg, by, status, component)
 
     if as_json:
-        out = [{"name": name, "requirements": rows} for name, rows in sorted(groups.items())]
+        out = [{"name": name, "requirements": rows} for name, rows in groups.items()]
         typer.echo(json.dumps({"by": by, "groups": out}, indent=2))
         return
     if not groups:
         typer.echo("No requirements.")
-    for name, rows in sorted(groups.items()):
+    for name, rows in groups.items():
         typer.echo(f"{name} ({len(rows)})")
         width = max(len(r["id"]) for r in rows)
         for r in rows:
-            flag = "  [source changed]" if r["source_state"] == sources.CHANGED else ""
+            flag = "  [source changed]" if r["source_state"] == tickets.CHANGED else ""
             typer.echo(
                 f"  {r['id']:<{width}}  {r['status'] or '-':<10}  "
                 f"{r['pattern'] or 'not EARS':<18}  {r['text']}{flag}"
@@ -555,30 +502,15 @@ def list_(
 
 
 def _set_status(ids: list[str], status: str) -> None:
-    cfg = _load()
     failed = False
-    for req_id in ids:
-        matches = [e for e in store.load_all(cfg)[0] if e.id == req_id]
-        if len(matches) != 1:
-            problem = "not found" if not matches else "used by more than one requirement"
-            typer.echo(f"{req_id}: {problem}", err=True)
+    for c in reqs.set_status(_load(), ids, status):
+        if c.problem:
+            typer.echo(f"{c.id}: {c.problem}", err=True)
+            for f in c.errors:
+                typer.echo(_finding_line(f), err=True)
             failed = True
-            continue
-        entry = matches[0]
-        if status == "approved":
-            result = next(r for r in check_repo(cfg, [entry.file]).results if r.line == entry.line)
-            errors = [
-                f for f in result.findings if f.severity == ERROR and f.rule != "format-status"
-            ]
-            if errors:
-                typer.echo(f"{req_id}: not approved, it has errors:", err=True)
-                for f in errors:
-                    typer.echo(_finding_line(f), err=True)
-                failed = True
-                continue
-        before = entry.meta.get("status") or "no status"
-        store.set_meta(entry, "status", status)
-        typer.echo(f"{req_id}: {before} -> {status}")
+        else:
+            typer.echo(f"{c.id}: {c.before or 'no status'} -> {status}")
     if failed:
         raise typer.Exit(1)
 
@@ -670,44 +602,35 @@ def export(
 ) -> None:
     """Print the approved requirements of an issue as Markdown for the tracker.
 
-    earsie does not contact the tracker; whoever runs this saves the text there.
+    earsie does not contact the tracker; `earsie publish` or whoever runs this
+    saves the text there.
     """
     cfg = _load()
-    derived = [e for e in store.load_all(cfg)[0] if e.source and e.source[0] == issue]
-    approved = sorted(
-        (e for e in derived if e.meta.get("status") == "approved"),
-        key=lambda e: int(store.ID_RE.match(e.id).group(3) or 0),
-    )
-    if not approved:
-        drafts = sum(e.meta.get("status") == "draft" for e in derived)
-        hint = f" ({drafts} still draft; approve them first)" if drafts else ""
+    ex = reqs.export(cfg, issue)
+    if not ex.approved:
+        hint = f" ({ex.drafts} still draft; approve them first)" if ex.drafts else ""
         typer.echo(f"error: no approved requirements are derived from {issue}{hint}", err=True)
         raise typer.Exit(1)
-
-    section = sources.render_section([(e.id, e.text) for e in approved])
-    snap = sources.load(cfg, issue)
-    if description and snap is None:
-        raise _fail(f"no snapshot for {issue}; import the issue first with 'earsie import'")
-    full = sources.with_section(snap.description, section) if snap else None
-    stale = [e.id for e in approved if sources.drift(cfg, *e.source) == sources.CHANGED]
-    if stale:
+    if description and ex.ticket is None:
+        raise _fail(f"no snapshot for {issue}; fetch or import the ticket first")
+    if ex.stale:
         typer.echo(
-            f"warning: the issue changed after these were written: {', '.join(stale)}. "
+            f"warning: the issue changed after these were written: {', '.join(ex.stale)}. "
             f"Review with 'earsie trace {issue}'.",
             err=True,
         )
-
+    full = ex.description()
     if as_json:
         out = {
             "issue": issue,
-            "requirements": [{"id": e.id, "text": e.text} for e in approved],
-            "section": section,
+            "requirements": [{"id": e.id, "text": e.text} for e in ex.approved],
+            "section": ex.section,
             "description": full,
-            "source_changed": stale,
+            "source_changed": ex.stale,
         }
         typer.echo(json.dumps(out, indent=2))
     else:
-        typer.echo(full if description else section, nl=False)
+        typer.echo(full if description else ex.section, nl=False)
 
 
 assert set(PATTERNS) == set(_SLOT_PROMPTS)

@@ -16,8 +16,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.model import ERROR, Finding
 from .config import Config
-from .model import ERROR, Finding
 
 STATUSES = ("draft", "approved", "deprecated")
 ID_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)(?:\.(\d+))?$")

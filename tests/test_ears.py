@@ -1,6 +1,6 @@
 import pytest
 
-from earsie.ears import build, parse
+from earsie.core.ears import build, parse
 
 SUBJECTS = ["the control system", "the engine control system", "the platform", "the billing app"]
 

@@ -6,13 +6,15 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .model import ERROR, OFF, WARNING
+from ..core.model import ERROR, OFF, WARNING
 
 CONFIG_NAME = "earsie.toml"
 FORMAT = 1  # version of the earsie.toml and repo layout this earsie understands
 REQUIREMENTS_DIR = "requirements"
 FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]*$")
+REPO_RE = re.compile(r"^[\w.-]+/[\w.-]+$")
+LOCAL_KEY = "LOC"
 
 
 class ConfigError(Exception):
@@ -37,6 +39,9 @@ class Config:
     rule_severity: dict[str, str] = field(default_factory=dict)
     vague_extra: tuple[str, ...] = ()
     vague_ignore: tuple[str, ...] = ()
+    local_key: str = LOCAL_KEY
+    github_repos: dict[str, str] = field(default_factory=dict)  # key -> "owner/repo"
+    linear_teams: tuple[str, ...] = ()
 
     @property
     def requirements_dir(self) -> Path:
@@ -52,6 +57,13 @@ class Config:
     @property
     def prefixes(self) -> frozenset[str]:
         return frozenset(c.prefix for c in self.components)
+
+    @property
+    def github_keys(self) -> frozenset[str]:
+        return frozenset(self.github_repos)
+
+    def github_key(self, repo: str) -> str | None:
+        return next((k for k, r in self.github_repos.items() if r.lower() == repo.lower()), None)
 
     def component(self, folder: str) -> Component | None:
         return next((c for c in self.components if c.folder == folder), None)
@@ -128,6 +140,16 @@ def load(root: Path) -> Config:
     if not sources_path.is_absolute():
         sources_path = root / sources_path
 
+    local_key, github_repos, linear_teams = _providers(data.get("providers", {}), path)
+    taken = {c.prefix for c in components}
+    for key in (local_key, *github_repos):
+        if key in taken:
+            raise ConfigError(
+                f"{path}: ticket key '{key}' is also a component prefix; the two kinds of ID "
+                "must not be confused"
+            )
+        taken.add(key)
+
     vague = data.get("vague_terms", {})
     return Config(
         root=root,
@@ -138,7 +160,36 @@ def load(root: Path) -> Config:
         rule_severity=severities,
         vague_extra=_strings(vague.get("extra", []), f"{path}: [vague_terms] extra"),
         vague_ignore=_strings(vague.get("ignore", []), f"{path}: [vague_terms] ignore"),
+        local_key=local_key,
+        github_repos=github_repos,
+        linear_teams=linear_teams,
     )
+
+
+def _providers(data: dict, path: Path) -> tuple[str, dict[str, str], tuple[str, ...]]:
+    local = data.get("local", {}).get("key", LOCAL_KEY)
+    if not isinstance(local, str) or not PREFIX_RE.match(local):
+        raise ConfigError(f"{path}: [providers.local] key must be upper-case letters and digits")
+
+    teams = _strings(data.get("linear", {}).get("teams", []), f"{path}: [providers.linear] teams")
+    for team in teams:
+        if not PREFIX_RE.match(team):
+            raise ConfigError(f"{path}: [providers.linear] team '{team}' is not a team key")
+
+    repos: dict[str, str] = {}
+    for i, raw in enumerate(data.get("github", {}).get("repos", []), 1):
+        where = f"{path}: [[providers.github.repos]] {i}"
+        repo, key = raw.get("repo", ""), raw.get("key", "")
+        if not isinstance(repo, str) or not REPO_RE.match(repo):
+            raise ConfigError(f"{where}: repo must look like 'owner/name'")
+        if not isinstance(key, str) or not PREFIX_RE.match(key):
+            raise ConfigError(f"{where}: key must be upper-case letters and digits, e.g. 'BGH'")
+        if key in repos or key == local or key in teams:
+            raise ConfigError(f"{where}: key '{key}' is already used")
+        if any(r.lower() == repo.lower() for r in repos.values()):
+            raise ConfigError(f"{where}: repo '{repo}' is listed twice")
+        repos[key] = repo
+    return local, repos, teams
 
 
 def render(name: str, sources_dir: str, components: list[Component]) -> str:

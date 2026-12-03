@@ -140,7 +140,7 @@ def test_update_skill_needs_a_repo(tmp_path, monkeypatch):
 
 
 def test_template_lists_every_configurable_rule(repo):
-    from earsie.rules import QUALITY_RULES
+    from earsie.core.rules import QUALITY_RULES
 
     template = (repo / "earsie.toml").read_text()
     for rule in (*QUALITY_RULES, "source-changed"):

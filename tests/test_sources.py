@@ -234,11 +234,11 @@ def test_publishing_the_section_does_not_cause_drift(repo):
 
 
 def test_section_in_the_middle_is_replaced_and_real_changes_still_drift(repo):
-    from earsie import sources
+    from earsie.core import sections
 
     text = "Intro.\n\n## Requirements (EARS)\n\n- **X-1.1** old\n\n## Notes\n\nKeep me.\n"
-    assert sources.strip_section(text) == "Intro.\n\n## Notes\n\nKeep me."
-    assert sources.with_section(text, "## Requirements (EARS)\n\n- new\n") == (
+    assert sections.strip_sections(text) == "Intro.\n\n## Notes\n\nKeep me."
+    assert sections.with_sections(text, ["## Requirements (EARS)\n\n- new\n"]) == (
         "Intro.\n\n## Notes\n\nKeep me.\n\n## Requirements (EARS)\n\n- new\n"
     )
 
@@ -263,17 +263,18 @@ def test_export_description_needs_a_snapshot(repo):
 
 
 def linear_answers(monkeypatch, status=200, payload=None, issue=ISSUE):
-    """Replace the HTTP call; returns the list of (request body, key) it received."""
-    from earsie import linear
+    """Replace the HTTP exchange; returns the list of (request body, key) it received."""
+    from earsie.providers import http
 
     calls = []
 
-    def post(body, key):
-        calls.append((json.loads(body), key))
+    def send(method, url, headers, body):
+        calls.append((json.loads(body), headers["Authorization"]))
         answer = payload if payload is not None else {"data": {"issue": issue}}
-        return status, json.dumps(answer).encode()
+        return status, {}, json.dumps(answer).encode()
 
-    monkeypatch.setattr(linear, "_post", post)
+    monkeypatch.setattr(http, "_send", send)
+    monkeypatch.setattr(http, "sleep", lambda seconds: None)
     return calls
 
 
@@ -301,10 +302,10 @@ def test_fetch_needs_a_key_and_a_valid_identifier(repo, monkeypatch):
     calls = linear_answers(monkeypatch)
     monkeypatch.delenv("LINEAR_API_KEY", raising=False)
     r = run("fetch", "ENG-12")
-    assert r.exit_code == 2 and "LINEAR_API_KEY is not set" in r.output
+    assert r.exit_code == 3 and "LINEAR_API_KEY is not set" in r.output
     monkeypatch.setenv("LINEAR_API_KEY", "lin_api_secret")
     r = run("fetch", "refunds")
-    assert r.exit_code == 2 and "not an issue identifier" in r.output
+    assert r.exit_code == 2 and "not a ticket key" in r.output
     assert calls == []
 
 
@@ -312,14 +313,14 @@ def test_fetch_reports_linear_errors_and_stores_nothing(repo, monkeypatch):
     monkeypatch.setenv("LINEAR_API_KEY", "lin_api_secret")
     linear_answers(monkeypatch, payload={"data": {"issue": None}})
     r = run("fetch", "ENG-99")
-    assert r.exit_code == 2 and "ENG-99: not found" in r.output
+    assert r.exit_code == 3 and "ENG-99: not found" in r.output
 
     linear_answers(monkeypatch, payload={"errors": [{"message": "Entity not found: Issue"}]})
     assert "Entity not found: Issue" in run("fetch", "ENG-99").output
 
     linear_answers(monkeypatch, status=401, payload={"errors": [{"message": "Bad key"}]})
     r = run("fetch", "ENG-12")
-    assert r.exit_code == 2 and "rejected the API key" in r.output
+    assert r.exit_code == 3 and "rejected the API key" in r.output
     assert "lin_api_secret" not in r.output
 
     linear_answers(monkeypatch, status=502, payload={})

@@ -5,11 +5,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import sources, store
-from .config import Config
-from .ears import Parsed, parse
-from .model import ERROR, OFF, WARNING, Finding
-from .rules import quality
+from ..core.ears import Parsed, parse
+from ..core.model import ERROR, OFF, WARNING, Finding
+from ..core.rules import quality
+from ..storage import requirements as store
+from ..storage import tickets
+from ..storage.config import Config
 
 
 @dataclass
@@ -108,7 +109,7 @@ def _format_findings(entry: store.Entry, cfg: Config, duplicates: set[str]) -> l
             )
         elif src and src.group(1) != base:
             error("format-source", f"ID {entry.id} does not match its source {src.group(1)}.")
-        elif src and sources.drift(cfg, base, src.group(2)) == sources.CHANGED:
+        elif src and tickets.drift(cfg, base, src.group(2)) == tickets.CHANGED:
             severity = cfg.rule_severity.get("source-changed", WARNING)
             if severity != OFF:
                 message = (
