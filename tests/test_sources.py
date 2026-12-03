@@ -260,3 +260,75 @@ def test_export_description_needs_a_snapshot(repo):
         f.unlink()
     assert run("export", "ENG-12").exit_code == 0
     assert run("export", "ENG-12", "--description").exit_code == 2
+
+
+def linear_answers(monkeypatch, status=200, payload=None, issue=ISSUE):
+    """Replace the HTTP call; returns the list of (request body, key) it received."""
+    from earsie import linear
+
+    calls = []
+
+    def post(body, key):
+        calls.append((json.loads(body), key))
+        answer = payload if payload is not None else {"data": {"issue": issue}}
+        return status, json.dumps(answer).encode()
+
+    monkeypatch.setattr(linear, "_post", post)
+    return calls
+
+
+def test_fetch_stores_the_issue_like_import(repo, monkeypatch):
+    monkeypatch.setenv("LINEAR_API_KEY", "lin_api_secret")
+    calls = linear_answers(monkeypatch)
+    r = run("fetch", "eng-12")
+    assert r.exit_code == 0, r.output
+    assert "ENG-12  new" in r.output and "1 issue stored" in r.output
+    assert calls[0][0]["variables"] == {"id": "ENG-12"} and calls[0][1] == "lin_api_secret"
+    assert "mutation" not in calls[0][0]["query"]
+    snap = json.loads((repo / "sources" / "linear" / "ENG-12.json").read_text())
+    assert snap["state"] == "In Progress" and snap["labels"] == ["billing"]
+    assert "lin_api_secret" not in "".join(p.read_text() for p in repo.rglob("*") if p.is_file())
+
+    # the same content through `import` is the same snapshot
+    assert "ENG-12  unchanged" in imp(ISSUE).output
+
+    add("--text", SENTENCE)
+    linear_answers(monkeypatch, issue=ISSUE | {"description": "Refunds over 300 EUR."})
+    assert "source changed, review needed: ENG-12.1" in run("fetch", "ENG-12").output
+
+
+def test_fetch_needs_a_key_and_a_valid_identifier(repo, monkeypatch):
+    calls = linear_answers(monkeypatch)
+    monkeypatch.delenv("LINEAR_API_KEY", raising=False)
+    r = run("fetch", "ENG-12")
+    assert r.exit_code == 2 and "LINEAR_API_KEY is not set" in r.output
+    monkeypatch.setenv("LINEAR_API_KEY", "lin_api_secret")
+    r = run("fetch", "refunds")
+    assert r.exit_code == 2 and "not an issue identifier" in r.output
+    assert calls == []
+
+
+def test_fetch_reports_linear_errors_and_stores_nothing(repo, monkeypatch):
+    monkeypatch.setenv("LINEAR_API_KEY", "lin_api_secret")
+    linear_answers(monkeypatch, payload={"data": {"issue": None}})
+    r = run("fetch", "ENG-99")
+    assert r.exit_code == 2 and "ENG-99: not found" in r.output
+
+    linear_answers(monkeypatch, payload={"errors": [{"message": "Entity not found: Issue"}]})
+    assert "Entity not found: Issue" in run("fetch", "ENG-99").output
+
+    linear_answers(monkeypatch, status=401, payload={"errors": [{"message": "Bad key"}]})
+    r = run("fetch", "ENG-12")
+    assert r.exit_code == 2 and "rejected the API key" in r.output
+    assert "lin_api_secret" not in r.output
+
+    linear_answers(monkeypatch, status=502, payload={})
+    assert "HTTP 502" in run("fetch", "ENG-12").output
+    assert not (repo / "sources").exists()
+
+
+def test_fetch_refuses_a_team_key_that_is_a_component_prefix(repo, monkeypatch):
+    monkeypatch.setenv("LINEAR_API_KEY", "lin_api_secret")
+    linear_answers(monkeypatch, issue=ISSUE | {"identifier": "PLAT-3"})
+    r = run("fetch", "PLAT-3")
+    assert r.exit_code == 2 and "component prefix" in r.output

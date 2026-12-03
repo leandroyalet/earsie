@@ -7,8 +7,7 @@ description: Write, rewrite, check and organize EARS requirements in this requir
 
 This repo holds software requirements written in EARS, one Markdown file per
 feature under `requirements/<component>/`. The `earsie` CLI validates them. It
-is deterministic and has no network access: you fetch issues and draft
-sentences, `earsie` decides whether they pass.
+is deterministic: you draft sentences, `earsie` decides whether they pass.
 
 ## Hard rules
 
@@ -38,9 +37,18 @@ sentences, `earsie` decides whether they pass.
 
 ## From a Linear issue
 
-1. Fetch the issue through the Linear MCP server.
-2. Save it as JSON and import it. Copy `title` and `description` exactly as
-   returned, character for character: the stored hash is computed from them.
+1. Store a snapshot of the issue:
+
+   ```sh
+   earsie fetch ENG-123
+   ```
+
+   It reads the issue from Linear with the user's `LINEAR_API_KEY`. If it
+   succeeds, go to step 3 and read the issue with `earsie trace ENG-123`.
+2. Only if `fetch` fails because the key is not set: fetch the issue through
+   the Linear MCP server, save it as JSON and import it. Copy `title` and
+   `description` exactly as returned, character for character: the stored hash
+   is computed from them.
 
    ```sh
    earsie import /path/to/issue.json
@@ -131,8 +139,8 @@ propose new wording where the change matters. Clearing the flag
 Only when the user asks to publish or update a specific issue. Only approved
 requirements are published; you still never approve anything yourself.
 
-1. Fetch the issue again and `earsie import` it, so the snapshot holds the
-   current description. If the import says "source changed, review needed",
+1. Run `earsie fetch <ISSUE>` again (or fetch and `earsie import` it), so the
+   snapshot holds the current description. If it says "source changed, review needed",
    stop and show the user `earsie trace <ISSUE>` before going further.
 2. Build the new description:
 
@@ -146,7 +154,7 @@ requirements are published; you still never approve anything yourself.
 3. Show the user the section that will be written, then update the issue's
    description in Linear with the command's output, unchanged. Do not reword,
    reorder or reformat any part of it, including the text outside the section.
-4. Fetch the issue once more and `earsie import` it. It should report
+4. Run `earsie fetch <ISSUE>` once more. It should report
    "unchanged": the requirements section is ignored when comparing content. If
    it reports a change instead, Linear reformatted the description on save;
    show the user `earsie trace <ISSUE>` and let them decide.

@@ -3,8 +3,9 @@
 Validate, author and organize software requirements written in
 [EARS](https://alistairmavin.com/ears/) (Easy Approach to Requirements Syntax).
 
-`earsie` is deterministic: no LLM and no network access. It is meant to be run
-by you, or by Claude Code in a draft → check → fix loop.
+`earsie` is deterministic and uses no LLM. The only command that uses the
+network is `earsie fetch`, which reads issues from Linear. It is meant to be
+run by you, or by Claude Code in a draft → check → fix loop.
 
 ## Install
 
@@ -75,10 +76,12 @@ earsie add-component "mobile-app:MOB:the mobile app"
 
 ## Issues from a tracker
 
-`earsie` never talks to a tracker. Something else (Claude Code through the
-Linear MCP server, or an export) hands it issue JSON, and it keeps a snapshot:
+`earsie` keeps a snapshot of each issue that requirements are written from.
+`fetch` reads issues from Linear; `import` takes issue JSON from anywhere else
+(Claude Code through the Linear MCP server, or an export):
 
 ```sh
+earsie fetch ENG-123 ENG-124         # needs LINEAR_API_KEY, see below
 earsie import issues.json            # or pipe JSON on standard input
 earsie new -c billing-app -f refunds --source ENG-123 \
   --text "If a refund exceeds 500 EUR, then the billing app shall require manager approval."
@@ -86,7 +89,11 @@ earsie trace ENG-123                 # the issue and every requirement derived f
 earsie trace ENG-123.1               # one requirement and its source
 ```
 
-The input is one issue object, a list, or `{"issues": [...]}`. Each issue needs
+`fetch` needs a Linear personal API key with the Read permission in the
+`LINEAR_API_KEY` environment variable. It sends one read-only query per issue
+to `https://api.linear.app/graphql` and never changes anything in Linear.
+
+For `import`, the input is one issue object, a list, or `{"issues": [...]}`. Each issue needs
 `identifier` and `title`; `description`, `state`, `labels`, `url` and
 `updatedAt` are kept when present.
 
@@ -121,13 +128,14 @@ earsie export ENG-123 --description   # the whole description, section replaced 
 
 The section lists the approved requirements derived from the issue under a
 "Requirements (EARS)" heading, placed at the end of the description. `earsie`
-does not contact Linear: you paste the text, or Claude Code saves it through
+does not write to Linear: you paste the text, or Claude Code saves it through
 the Linear MCP server. The section is ignored when issue content is compared,
 so publishing does not flag the requirements as out of date.
 
 ### Connecting Linear
 
-Claude Code reaches Linear through Linear's MCP server. What it can do there is
+`earsie fetch` only needs steps 1 and 2 below, with a Read key. The rest is for
+Claude Code, which reaches Linear through Linear's MCP server. What it can do there is
 decided on Linear's side, by the endpoint and by the key's permissions:
 
 | Mode | Endpoint | Key permissions |
@@ -160,8 +168,9 @@ publishing, use the other URL and a key with Write.
 4. Start a new Claude Code session in the requirements repo and run `/mcp` to
    confirm the `linear` server is connected.
 
-The key is never written to a file in this repo or in a requirements repo, and
-`earsie` itself never reads it.
+The key is never written to a file in this repo or in a requirements repo.
+`earsie fetch` reads it from the environment to send it to Linear, and nothing
+else in `earsie` uses it.
 
 ## What is checked
 

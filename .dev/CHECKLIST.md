@@ -29,6 +29,10 @@ Each item is done only when it has a test (named in brackets) or a recorded manu
       section ignored by the content hash [test_sources: test_export_*,
       test_publishing_the_section_does_not_cause_drift]
 
+- [x] `earsie fetch` reads issues from Linear's GraphQL API with `LINEAR_API_KEY`
+      [test_sources: test_fetch_*]. Manual run against the real API with an invalid key
+      (HTTP 401 reported). Not yet run with a valid key on a real issue.
+
 ## Blocked on the Linear connection (needs a new Claude Code session)
 
 - [ ] One real `get_issue` call; adjust `sources.normalize` and the skill's import step to

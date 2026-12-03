@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from importlib import resources
@@ -9,7 +10,7 @@ from typing import Annotated
 
 import typer
 
-from . import config, sources, store
+from . import config, linear, sources, store
 from .check import Report, Result, check_repo, check_sentence
 from .ears import ORDER, PATTERNS, build, parse
 from .model import ERROR, Finding
@@ -333,6 +334,10 @@ def import_(
         snapshots = [sources.normalize(r) for r in sources.parse_payload(raw)]
     except (sources.SourceError, OSError) as e:
         raise _fail(str(e)) from e
+    _store(cfg, snapshots)
+
+
+def _store(cfg: config.Config, snapshots: list[sources.Snapshot]) -> None:
     for snap in snapshots:
         key = sources.ISSUE_RE.match(snap.identifier).group(1)
         if key in cfg.prefixes:
@@ -356,6 +361,29 @@ def import_(
                 typer.echo(_indent(sources.diff(previous, snap), 4))
     n = len(snapshots)
     typer.echo(f"{n} issue{'s' if n != 1 else ''} stored in {sources.directory(cfg)}")
+
+
+@app.command()
+def fetch(
+    issues: Annotated[list[str], typer.Argument(help="Issue identifiers, for example ENG-123.")],
+) -> None:
+    """Read issues from Linear and store them, as `import` does.
+
+    Needs a Linear API key with the Read permission in LINEAR_API_KEY. Sends one
+    read-only query per issue; nothing in Linear is changed.
+    """
+    cfg = _load()
+    key = os.environ.get(linear.KEY_VAR, "").strip()
+    if not key:
+        raise _fail(
+            f"{linear.KEY_VAR} is not set; create a personal API key in Linear "
+            "(Settings > Account > Security & Access) and export it"
+        )
+    try:
+        snapshots = [sources.normalize(linear.fetch(i.strip().upper(), key)) for i in issues]
+    except sources.SourceError as e:
+        raise _fail(str(e)) from e
+    _store(cfg, snapshots)
 
 
 def _indent(text: str, by: int) -> str:
