@@ -54,7 +54,12 @@ class Provider(Protocol):
     def list_projects(self) -> list[dict]: ...
 
     def create(
-        self, scope: str, title: str, description: str, parent: str | None = None
+        self,
+        scope: str | None,
+        title: str,
+        description: str,
+        parent: str | None = None,
+        labels: list[str] | None = None,
     ) -> Ticket: ...
 
     def set_parent(self, key: str, parent: str, replace: bool = False) -> None: ...

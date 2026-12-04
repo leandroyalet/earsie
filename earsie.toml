@@ -43,6 +43,30 @@ prefix = "INS"
 subjects = ["the installer"]
 repos = []
 
+[policies.epic]
+ears = "optional"
+gherkin = "none"
+
+[policies.story]
+ears = "required"
+gherkin = "required"
+
+[policies.spec]
+ears = "required"
+gherkin = "optional"
+
+[[policy_rules]]
+match = { has_children = true }
+policy = "epic"
+
+[[policy_rules]]
+match = { labels_any = ["acceptance"] }
+policy = "story"
+
+[[policy_rules]]
+match = { labels_any = ["spec"] }
+policy = "spec"
+
 [rules]
 # Quality rules can be set to "off", "warning" or "error".
 # EARS syntax and file-format rules are always errors.

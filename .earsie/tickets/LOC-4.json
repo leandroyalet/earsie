@@ -1,0 +1,19 @@
+{
+  "identifier": "LOC-4",
+  "title": "Linear adapter",
+  "description": "Discovery of teams and projects, reading issues with parent and children, creating issues, setting a parent, and publishing the managed sections safely.",
+  "state": "open",
+  "labels": [
+    "spec"
+  ],
+  "url": null,
+  "updated_at": "2026-12-04T00:02:27+00:00",
+  "fetched_at": "2026-12-04T00:02:27+00:00",
+  "hash": "79f258b6847e84e5a9f5227ef80613272c33a249572d193d98ededbe0f1cfe66",
+  "provider": "local",
+  "external_id": null,
+  "parent": "LOC-1",
+  "children": [],
+  "project": null,
+  "kind": null
+}

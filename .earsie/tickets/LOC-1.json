@@ -1,0 +1,23 @@
+{
+  "identifier": "LOC-1",
+  "title": "Earsie MVP",
+  "description": "Policies, Gherkin, Linear and GitHub integrations, install and doctor, as agreed in the architecture review of 2026-12-03.",
+  "state": "open",
+  "labels": [],
+  "url": null,
+  "updated_at": "2026-12-04T00:02:28+00:00",
+  "fetched_at": "2026-12-04T00:02:28+00:00",
+  "hash": "6660009241b388d55f2fc4c4c10626a023945cfd1dc1ca454aa20081c1edbb2f",
+  "provider": "local",
+  "external_id": null,
+  "parent": null,
+  "children": [
+    "LOC-2",
+    "LOC-3",
+    "LOC-4",
+    "LOC-5",
+    "LOC-6"
+  ],
+  "project": null,
+  "kind": null
+}

@@ -143,7 +143,9 @@ def test_template_lists_every_configurable_rule(repo):
     from earsie.core.rules import QUALITY_RULES
 
     template = (repo / "earsie.toml").read_text()
-    for rule in (*QUALITY_RULES, "source-changed"):
+    from earsie.core.policy import POLICY_RULES
+
+    for rule in (*QUALITY_RULES, "source-changed", *POLICY_RULES):
         assert f'# {rule} = "warning"' in template
 
 

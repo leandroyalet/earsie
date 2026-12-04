@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core import policy as pol
 from ..core.model import ERROR, OFF, WARNING
 
 CONFIG_NAME = "earsie.toml"
@@ -42,6 +43,10 @@ class Config:
     local_key: str = LOCAL_KEY
     github_repos: dict[str, str] = field(default_factory=dict)  # key -> "owner/repo"
     linear_teams: tuple[str, ...] = ()
+    policies: dict[str, pol.Policy] = field(default_factory=lambda: dict(pol.BUILTIN))
+    policy_rules: tuple[pol.PolicyRule, ...] = ()
+    default_policy: str = pol.DEFAULT
+    ticket_policies: dict[str, str] = field(default_factory=dict)
 
     @property
     def requirements_dir(self) -> Path:
@@ -150,6 +155,8 @@ def load(root: Path) -> Config:
             )
         taken.add(key)
 
+    policies, rules, default, overrides = _policies(data, path)
+
     vague = data.get("vague_terms", {})
     return Config(
         root=root,
@@ -163,7 +170,62 @@ def load(root: Path) -> Config:
         local_key=local_key,
         github_repos=github_repos,
         linear_teams=linear_teams,
+        policies=policies,
+        policy_rules=rules,
+        default_policy=default,
+        ticket_policies=overrides,
     )
+
+
+def _policies(data: dict, path: Path):
+    policies = dict(pol.BUILTIN)
+    for name, raw in data.get("policies", {}).items():
+        where = f"{path}: [policies.{name}]"
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{where} must be a table")
+        unknown = set(raw) - {"ears", "gherkin"}
+        if unknown:
+            raise ConfigError(f"{where}: unknown key {', '.join(sorted(unknown))}")
+        needs = {k: raw.get(k, pol.OPTIONAL) for k in ("ears", "gherkin")}
+        for k, v in needs.items():
+            if v not in pol.NEEDS:
+                raise ConfigError(f'{where} {k} must be "required", "optional" or "none"')
+        policies[name] = pol.Policy(name, needs["ears"], needs["gherkin"])
+
+    def known(name: object, where: str) -> str:
+        if name not in policies:
+            raise ConfigError(
+                f"{where}: unknown policy {name!r}; defined: {', '.join(sorted(policies))}"
+            )
+        return name
+
+    default = known(data.get("default_policy", pol.DEFAULT), f"{path}: default_policy")
+    rules = []
+    for i, raw in enumerate(data.get("policy_rules", []), 1):
+        where = f"{path}: [[policy_rules]] {i}"
+        match = raw.get("match", {})
+        if not isinstance(match, dict):
+            raise ConfigError(f'{where}: match must be a table, e.g. {{ labels_any = ["spec"] }}')
+        for key, value in match.items():
+            expected = pol.MATCH_KEYS.get(key)
+            if expected is None:
+                raise ConfigError(
+                    f"{where}: unknown match key '{key}'; use: {', '.join(pol.MATCH_KEYS)}"
+                )
+            if not isinstance(value, expected) or (
+                expected is list and not all(isinstance(v, str) for v in value)
+            ):
+                kind = {list: "a list of strings", bool: "true or false", str: "a string"}
+                raise ConfigError(f"{where}: {key} must be {kind[expected]}")
+        rules.append(pol.PolicyRule(dict(match), known(raw.get("policy"), where)))
+
+    overrides = {}
+    for key, raw in data.get("tickets", {}).items():
+        where = f'{path}: [tickets."{key}"]'
+        if not isinstance(raw, dict):
+            raise ConfigError(f"{where} must be a table")
+        overrides[key] = known(raw.get("policy"), where)
+    return policies, tuple(rules), default, overrides
 
 
 def _providers(data: dict, path: Path) -> tuple[str, dict[str, str], tuple[str, ...]]:
@@ -222,6 +284,22 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
             "",
         ]
     lines += [
+        "# Ticket policies: whether a ticket needs EARS requirements and Gherkin",
+        '# scenarios ("required", "optional" or "none"). The first matching rule wins;',
+        '# "default" (both optional) applies otherwise. Uncomment to use.',
+        "# [policies.epic]",
+        '# ears = "optional"',
+        '# gherkin = "none"',
+        "# [policies.story]",
+        '# ears = "required"',
+        '# gherkin = "required"',
+        "# [[policy_rules]]",
+        "# match = { has_children = true }",
+        '# policy = "epic"',
+        "# [[policy_rules]]",
+        '# match = { labels_any = ["acceptance"] }',
+        '# policy = "story"',
+        "",
         "[rules]",
         '# Quality rules can be set to "off", "warning" or "error".',
         "# EARS syntax and file-format rules are always errors.",
@@ -235,6 +313,8 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
         '# passive-voice = "warning"',
         '# misplaced-clause = "warning"',
         '# source-changed = "warning"',
+        '# policy-ears-missing = "warning"',
+        '# policy-gherkin-missing = "warning"',
         "",
         "[vague_terms]",
         "# Words added to, or removed from, the built-in vague-term list.",

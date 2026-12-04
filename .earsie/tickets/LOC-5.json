@@ -1,0 +1,19 @@
+{
+  "identifier": "LOC-5",
+  "title": "GitHub adapter",
+  "description": "Same capabilities as the Linear adapter for GitHub issues, with sub-issues as parent and children and a short key per repository.",
+  "state": "open",
+  "labels": [
+    "spec"
+  ],
+  "url": null,
+  "updated_at": "2026-12-04T00:02:28+00:00",
+  "fetched_at": "2026-12-04T00:02:28+00:00",
+  "hash": "04f9cf051215ac149a922b13135e62cb9df29ab3ef6d41bbced406df5a4c0ea5",
+  "provider": "local",
+  "external_id": null,
+  "parent": "LOC-1",
+  "children": [],
+  "project": null,
+  "kind": null
+}

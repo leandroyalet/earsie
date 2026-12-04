@@ -1,0 +1,19 @@
+{
+  "identifier": "LOC-6",
+  "title": "Install and doctor",
+  "description": "earsie install puts the Claude Code skill in place idempotently without overwriting local edits; earsie doctor reports what is missing.",
+  "state": "open",
+  "labels": [
+    "spec"
+  ],
+  "url": null,
+  "updated_at": "2026-12-04T00:02:28+00:00",
+  "fetched_at": "2026-12-04T00:02:28+00:00",
+  "hash": "c0b9b1df1abcca919ffdac9e2cba005d19db14125bab82473f5cb725b4234688",
+  "provider": "local",
+  "external_id": null,
+  "parent": "LOC-1",
+  "children": [],
+  "project": null,
+  "kind": null
+}

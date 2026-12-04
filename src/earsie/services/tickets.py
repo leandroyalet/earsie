@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .. import providers
-from ..core.model import TICKET_KEY_RE, Ticket
+from ..core import policy
+from ..core.model import OFF, TICKET_KEY_RE, Ticket
 from ..storage import requirements as store
 from ..storage import tickets
 from ..storage.config import Config
@@ -84,3 +85,108 @@ def fetch(cfg: Config, refs: list[str], children: bool = False, limit: int = 100
         if children:
             queue += [c for c in ticket.children if TICKET_KEY_RE.match(c)]
     return store_all(cfg, fetched)
+
+
+def policy_for(cfg: Config, ticket: Ticket) -> tuple[policy.Policy, str]:
+    return policy.select(
+        ticket, cfg.policies, list(cfg.policy_rules), cfg.default_policy, cfg.ticket_policies
+    )
+
+
+def covered_ids(cfg: Config) -> set[str]:
+    """Requirement IDs covered by at least one approved scenario."""
+    from .scenarios import covered
+
+    return covered(cfg)
+
+
+def coverage(
+    cfg: Config, ticket: Ticket, entries: list | None = None, covered: set[str] | None = None
+) -> policy.Coverage:
+    entries = store.load_all(cfg)[0] if entries is None else entries
+    chosen, reason = policy_for(cfg, ticket)
+    derived = [
+        (e.id, e.meta.get("status"))
+        for e in entries
+        if e.source and e.source[0] == ticket.identifier
+    ]
+    result = policy.evaluate(
+        chosen, reason, derived, covered_ids(cfg) if covered is None else covered
+    )
+    findings = []
+    for f in result.findings:
+        severity = cfg.rule_severity.get(f.rule, f.severity)
+        if severity != OFF:
+            findings.append(replace(f, severity=severity))
+    result.findings = findings
+    return result
+
+
+@dataclass
+class StatusRow:
+    key: str
+    depth: int
+    ticket: Ticket | None
+    coverage: policy.Coverage | None
+
+
+def status(cfg: Config, key: str, tree: bool = False) -> list[StatusRow]:
+    entries = store.load_all(cfg)[0]
+    covered = covered_ids(cfg)
+    rows: list[StatusRow] = []
+    seen: set[str] = set()
+
+    def visit(k: str, depth: int) -> None:
+        if k in seen:
+            return
+        seen.add(k)
+        t = tickets.load(cfg, k) if TICKET_KEY_RE.match(k) else None
+        rows.append(StatusRow(k, depth, t, coverage(cfg, t, entries, covered) if t else None))
+        if tree and t:
+            for child in t.children:
+                visit(child, depth + 1)
+
+    visit(key, 0)
+    if rows[0].ticket is None:
+        raise tickets.TicketError(f"no stored ticket {key}; fetch it first")
+    return rows
+
+
+def create(
+    cfg: Config,
+    provider_name: str,
+    title: str,
+    description: str = "",
+    scope: str | None = None,
+    parent: str | None = None,
+    labels: list[str] | None = None,
+) -> Ticket:
+    """Create a ticket in a tracker (or locally) and store it."""
+    if not title.strip():
+        raise tickets.TicketError("a ticket needs a title")
+    parent = resolve_key(cfg, parent) if parent else None
+    adapter = providers.get(cfg, provider_name)
+    ticket = adapter.create(scope, title.strip(), description, parent=parent, labels=labels)
+    if provider_name != "local":
+        store_all(cfg, [ticket])
+        if parent:
+            _refresh(cfg, [parent])
+    return ticket
+
+
+def link(cfg: Config, child: str, parent: str, replace: bool = False) -> None:
+    """Make one ticket the sub-ticket of another, in its tracker."""
+    child, parent = resolve_key(cfg, child), resolve_key(cfg, parent)
+    name = tickets.provider_for(cfg, child)
+    if name != "local" and tickets.provider_for(cfg, parent) != name:
+        raise tickets.TicketError(f"{child} and {parent} are in different trackers")
+    providers.get(cfg, name).set_parent(child, parent, replace=replace)
+    if name != "local":
+        _refresh(cfg, [child, parent])
+
+
+def _refresh(cfg: Config, keys: list[str]) -> None:
+    """Store the current version of tickets after earsie changed their relations."""
+    stored = [t for k in keys if (t := tickets.load(cfg, k)) is not None]
+    if stored:
+        fetch(cfg, [t.identifier for t in stored])

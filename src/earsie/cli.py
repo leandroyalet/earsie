@@ -134,6 +134,11 @@ def _print_report(report: Report) -> None:
     for p in report.problems:
         typer.echo(f"{p.file.relative_to(report.root)}:{p.line}")
         typer.echo(_finding_line(p.finding))
+    for t in report.tickets:
+        if t.findings:
+            typer.echo(f"ticket {t.id}  [{t.policy}]  {t.title}")
+            for f in t.findings:
+                typer.echo(_finding_line(f))
     for r in report.results:
         if not r.findings:
             continue
@@ -631,6 +636,238 @@ def export(
         typer.echo(json.dumps(out, indent=2))
     else:
         typer.echo(full if description else ex.section, nl=False)
+
+
+# ---------------------------------------------------------------- status
+
+
+def _need(need: str, have: str) -> str:
+    return f"{need:<8} {have}" if need != "none" else "none"
+
+
+@app.command()
+def status(
+    ref: Annotated[str, typer.Argument(metavar="TICKET", help="ENG-123, BGH-7 or LOC-3.")],
+    tree: Annotated[bool, typer.Option("--tree", help="Include sub-tickets, recursively.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Show a ticket's policy, why it applies, and what is still missing."""
+    cfg = _load()
+    try:
+        rows = ticket_service.status(cfg, ticket_service.resolve_key(cfg, ref), tree=tree)
+    except tickets.TicketError as e:
+        raise _fail(str(e)) from e
+
+    if as_json:
+        out = []
+        for row in rows:
+            item = {"id": row.key, "depth": row.depth, "stored": row.ticket is not None}
+            if row.ticket and row.coverage:
+                c = row.coverage
+                item |= {
+                    "title": row.ticket.title,
+                    "provider": row.ticket.provider,
+                    "parent": row.ticket.parent,
+                    "children": row.ticket.children,
+                    "policy": {
+                        "name": c.policy.name,
+                        "ears": c.policy.ears,
+                        "gherkin": c.policy.gherkin,
+                        "reason": c.reason,
+                    },
+                    "approved": c.approved,
+                    "drafts": c.drafts,
+                    "covered": c.covered,
+                    "uncovered": c.uncovered,
+                    "complete": c.complete,
+                    "findings": [f.to_dict() for f in c.findings],
+                }
+            out.append(item)
+        typer.echo(json.dumps({"tickets": out}, indent=2))
+        return
+
+    for row in rows:
+        pad = "  " * row.depth
+        if row.ticket is None or row.coverage is None:
+            typer.echo(f"{pad}{row.key}  not stored; fetch it to see its status")
+            continue
+        c, t = row.coverage, row.ticket
+        verdict = "complete" if c.complete else "incomplete"
+        typer.echo(f"{pad}{t.identifier}  {t.title}  [{verdict}]")
+        typer.echo(f"{pad}  policy    {c.policy.name}  ({c.reason})")
+        drafts = f", {len(c.drafts)} draft" if c.drafts else ""
+        typer.echo(
+            f"{pad}  EARS      {_need(c.policy.ears, f'{len(c.approved)} approved{drafts}')}"
+        )
+        covered = f"{len(c.covered)} of {len(c.approved)} approved covered"
+        typer.echo(f"{pad}  Gherkin   {_need(c.policy.gherkin, covered)}")
+        for f in c.findings:
+            typer.echo(f"{pad}  {f.severity}  {f.rule}  {f.message}")
+
+
+# ---------------------------------------------------------------- tickets
+
+ticket_app = typer.Typer(help="Create, relate and list tickets.", no_args_is_help=True)
+app.add_typer(ticket_app, name="ticket")
+
+
+def _description(text: str | None, file: Path | None) -> str:
+    if text is not None and file is not None:
+        raise _fail("use --description or --description-file, not both")
+    if file is not None:
+        try:
+            return file.read_text(encoding="utf-8")
+        except OSError as e:
+            raise _fail(str(e)) from e
+    return text or ""
+
+
+@ticket_app.command("create")
+def ticket_create(
+    provider: Annotated[str, typer.Argument(help="local, linear or github.")],
+    title: Annotated[str, typer.Option(help="Ticket title.")],
+    description: Annotated[str | None, typer.Option(help="Ticket description.")] = None,
+    description_file: Annotated[
+        Path | None, typer.Option(help="Read the description from a file.")
+    ] = None,
+    parent: Annotated[str | None, typer.Option(help="Parent ticket key.")] = None,
+    team: Annotated[str | None, typer.Option(help="Linear team key, e.g. ENG.")] = None,
+    repo: Annotated[str | None, typer.Option(help="GitHub repo, owner/name.")] = None,
+    label: Annotated[list[str] | None, typer.Option(help="Label. Repeat for several.")] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Create it in the tracker.")] = False,
+) -> None:
+    """Create a ticket. In Linear or GitHub only with --yes; without it, show what is sent."""
+    cfg = _load()
+    body = _description(description, description_file)
+    scope = team or repo
+    if provider != "local" and not yes:
+        typer.echo(f"Would create in {provider}{f' ({scope})' if scope else ''}:")
+        typer.echo(f"  title: {title}")
+        if parent:
+            typer.echo(f"  parent: {parent}")
+        if label:
+            typer.echo(f"  labels: {', '.join(label)}")
+        typer.echo(_indent(body or "(no description)", 2))
+        typer.echo("Nothing sent. Run again with --yes to create it.")
+        return
+    try:
+        t = ticket_service.create(cfg, provider, title, body, scope, parent, label)
+    except tickets.TicketError as e:
+        raise _fail(str(e)) from e
+    except ProviderError as e:
+        raise _provider_fail(e) from e
+    where = f"  {t.url}" if t.url else ""
+    typer.echo(f"Created {t.identifier}  {t.title}{where}")
+
+
+@ticket_app.command("link")
+def ticket_link(
+    child: Annotated[str, typer.Argument(metavar="TICKET")],
+    parent: Annotated[str, typer.Option(help="The new parent ticket.")],
+    replace: Annotated[
+        bool, typer.Option("--replace", help="Replace a parent the ticket already has.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="Change it in the tracker.")] = False,
+) -> None:
+    """Make TICKET a sub-ticket of --parent. In Linear or GitHub, only with --yes."""
+    cfg = _load()
+    try:
+        key = ticket_service.resolve_key(cfg, child)
+        if tickets.provider_for(cfg, key) != "local" and not yes:
+            typer.echo(f"Would make {key} a sub-ticket of {parent}. Run again with --yes.")
+            return
+        ticket_service.link(cfg, child, parent, replace)
+    except tickets.TicketError as e:
+        raise _fail(str(e)) from e
+    except ProviderError as e:
+        raise _provider_fail(e) from e
+    typer.echo(f"{key} is now a sub-ticket of {ticket_service.resolve_key(cfg, parent)}")
+
+
+@ticket_app.command("edit")
+def ticket_edit(
+    key: Annotated[str, typer.Argument(metavar="TICKET", help="A local ticket.")],
+    title: Annotated[str | None, typer.Option(help="New title.")] = None,
+    description: Annotated[str | None, typer.Option(help="New description.")] = None,
+    description_file: Annotated[Path | None, typer.Option(help="Read it from a file.")] = None,
+    label: Annotated[list[str] | None, typer.Option(help="Replace the labels.")] = None,
+) -> None:
+    """Edit a local ticket. Tickets in a tracker are edited there."""
+    cfg = _load()
+    from .providers.local import Local
+
+    body = (
+        _description(description, description_file)
+        if description is not None or description_file is not None
+        else None
+    )
+    try:
+        key = ticket_service.resolve_key(cfg, key)
+        if tickets.provider_for(cfg, key) != "local":
+            raise _fail(f"{key} is not a local ticket; edit it in its tracker, then fetch it")
+        outcome, t = Local(cfg).edit(key, title, body, label)
+        stale = [e.id for e in reqs.derived_from(cfg, key) if not t.hash.startswith(e.source[1])]
+    except tickets.TicketError as e:
+        raise _fail(str(e)) from e
+    except ProviderError as e:
+        raise _provider_fail(e) from e
+    typer.echo(f"{t.identifier}  {outcome}  {t.title}")
+    if stale:
+        typer.echo(f"  source changed, review needed: {', '.join(stale)}")
+
+
+@ticket_app.command("list")
+def ticket_list(
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """List stored tickets with their policy and parent."""
+    cfg = _load()
+    rows = []
+    for t in tickets.load_all(cfg):
+        chosen, _ = ticket_service.policy_for(cfg, t)
+        rows.append(
+            {
+                "id": t.identifier,
+                "provider": t.provider,
+                "title": t.title,
+                "state": t.state,
+                "parent": t.parent,
+                "children": t.children,
+                "policy": chosen.name,
+            }
+        )
+    if as_json:
+        typer.echo(json.dumps({"tickets": rows}, indent=2))
+        return
+    if not rows:
+        typer.echo("No tickets stored.")
+    width = max((len(r["id"]) for r in rows), default=0)
+    for r in rows:
+        parent = f"  (parent {r['parent']})" if r["parent"] else ""
+        typer.echo(
+            f"{r['id']:<{width}}  {r['provider']:<6}  {r['policy']:<10}  {r['title']}{parent}"
+        )
+
+
+@app.command()
+def projects(
+    provider: Annotated[str, typer.Argument(help="linear or github.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """List the teams and projects (Linear) or repositories (GitHub) the credentials can see."""
+    from . import providers
+
+    cfg = _load()
+    try:
+        items = providers.get(cfg, provider).list_projects()
+    except ProviderError as e:
+        raise _provider_fail(e) from e
+    if as_json:
+        typer.echo(json.dumps({"provider": provider, "projects": items}, indent=2))
+        return
+    for item in items:
+        key = f"{item['key']:<10}" if item.get("key") else " " * 10
+        typer.echo(f"{key}  {item.get('kind', ''):<8}  {item['name']}")
 
 
 assert set(PATTERNS) == set(_SLOT_PROMPTS)

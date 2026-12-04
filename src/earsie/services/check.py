@@ -25,13 +25,26 @@ class Result:
 
 
 @dataclass
+class TicketResult:
+    id: str
+    title: str
+    policy: str
+    findings: list[Finding]
+
+
+@dataclass
 class Report:
     results: list[Result] = field(default_factory=list)
     problems: list[store.FileProblem] = field(default_factory=list)
     root: Path | None = None
+    tickets: list[TicketResult] = field(default_factory=list)
 
     def _all(self) -> list[Finding]:
-        return [f for r in self.results for f in r.findings] + [p.finding for p in self.problems]
+        return (
+            [f for r in self.results for f in r.findings]
+            + [p.finding for p in self.problems]
+            + [f for t in self.tickets for f in t.findings]
+        )
 
     @property
     def errors(self) -> int:
@@ -63,6 +76,15 @@ class Report:
             "file_problems": [
                 {"file": _rel(p.file, self.root), "line": p.line, **p.finding.to_dict()}
                 for p in self.problems
+            ],
+            "tickets": [
+                {
+                    "id": t.id,
+                    "title": t.title,
+                    "policy": t.policy,
+                    "findings": [f.to_dict() for f in t.findings],
+                }
+                for t in self.tickets
             ],
         }
 
@@ -184,4 +206,18 @@ def check_repo(cfg: Config, paths: Iterable[Path] = ()) -> Report:
                 findings=findings,
             )
         )
+    if not selected:
+        report.tickets = ticket_results(cfg, entries)
     return report
+
+
+def ticket_results(cfg: Config, entries: list[store.Entry]) -> list[TicketResult]:
+    """Policy findings for every stored ticket."""
+    from .tickets import coverage, covered_ids
+
+    covered = covered_ids(cfg)
+    out = []
+    for t in tickets.load_all(cfg):
+        c = coverage(cfg, t, entries, covered)
+        out.append(TicketResult(t.identifier, t.title, c.policy.name, c.findings))
+    return out

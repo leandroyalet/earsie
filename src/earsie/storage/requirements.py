@@ -138,8 +138,6 @@ def next_id(cfg: Config, key: str, derived: bool = False) -> str:
     `key` is a component prefix (giving PLAT-001) or, with `derived`, an issue
     ID (giving ENG-123.1).
     """
-    counters_path = cfg.root / _COUNTERS
-    counters = json.loads(counters_path.read_text()) if counters_path.is_file() else {}
     in_use = []
     for e in load_all(cfg)[0]:
         m = ID_RE.match(e.id)
@@ -147,11 +145,19 @@ def next_id(cfg: Config, key: str, derived: bool = False) -> str:
             in_use.append(int(m.group(3)))
         elif not derived and m.group(3) is None and m.group(1) == key:
             in_use.append(int(m.group(2)))
-    number = max([counters.get(key, 0), *in_use]) + 1
-    counters[key] = number
+    number = allocate(cfg, key, in_use)
+    return f"{key}.{number}" if derived else f"{key}-{number:03d}"
+
+
+def allocate(cfg: Config, counter: str, in_use: list[int]) -> int:
+    """The next number for a counter in .earsie/ids.json, above every number in use."""
+    counters_path = cfg.root / _COUNTERS
+    counters = json.loads(counters_path.read_text()) if counters_path.is_file() else {}
+    number = max([counters.get(counter, 0), *in_use]) + 1
+    counters[counter] = number
     counters_path.parent.mkdir(exist_ok=True)
     counters_path.write_text(json.dumps(counters, indent=2, sort_keys=True) + "\n")
-    return f"{key}.{number}" if derived else f"{key}-{number:03d}"
+    return number
 
 
 def append_entry(
