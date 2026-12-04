@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.model import ERROR, REQUIREMENT_ID_RE, Finding
+from ..core.sections import fenced_blocks
 from .config import Config
 
 STATUSES = ("draft", "approved", "deprecated")
@@ -26,6 +27,25 @@ FEATURE_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _META = re.compile(r"^-\s+(status|source):\s*(.*?)\s*$")
 _COUNTERS = Path(".earsie") / "ids.json"
+
+
+class StoreError(Exception):
+    """A requirements file or the ID counters cannot be read."""
+
+
+def read_lines(path: Path) -> tuple[list[str], str]:
+    """(lines, newline). Every reader and writer splits a file the same way:
+    on "\n" only, so line numbers always agree, and CRLF files stay CRLF."""
+    try:
+        raw = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise StoreError(f"{path} is not UTF-8 text ({e.reason} at byte {e.start})") from e
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    return raw.replace("\r\n", "\n").split("\n"), newline
+
+
+def write_lines(path: Path, lines: list[str], newline: str = "\n") -> None:
+    path.write_bytes(newline.join(lines).encode("utf-8"))
 
 
 @dataclass
@@ -64,8 +84,15 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
         if current is not None:
             current.text = " ".join(" ".join(text_lines).split())
 
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if h := _HEADING.match(line):
+    lines, _ = read_lines(path)
+    if lines and lines[-1] == "":
+        lines.pop()  # the newline at the end of the file
+    if lines:
+        lines[0] = lines[0].removeprefix("\ufeff")
+    in_fence = {n for start, end in fenced_blocks(lines).items() for n in range(start, end + 1)}
+    lineno = 0
+    for lineno, line in enumerate(lines, 1):
+        if lineno - 1 not in in_fence and (h := _HEADING.match(line)):
             if current is not None:
                 current.end = lineno - 1
             close()
@@ -152,7 +179,16 @@ def next_id(cfg: Config, key: str, derived: bool = False) -> str:
 def allocate(cfg: Config, counter: str, in_use: list[int]) -> int:
     """The next number for a counter in .earsie/ids.json, above every number in use."""
     counters_path = cfg.root / _COUNTERS
-    counters = json.loads(counters_path.read_text()) if counters_path.is_file() else {}
+    counters = {}
+    if counters_path.is_file():
+        try:
+            counters = json.loads(counters_path.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise StoreError(
+                f"{counters_path} is not valid JSON ({e}); fix it by hand so no ID is reused"
+            ) from e
+        if not isinstance(counters, dict) or not all(isinstance(v, int) for v in counters.values()):
+            raise StoreError(f"{counters_path} must map names to numbers; fix it by hand")
     number = max([counters.get(counter, 0), *in_use]) + 1
     counters[counter] = number
     counters_path.parent.mkdir(exist_ok=True)
@@ -170,29 +206,37 @@ def append_entry(
     source: str | None = None,
 ) -> Path:
     path = cfg.requirements_dir / folder / f"{feature}.md"
+    block = [f"### {req_id}", text, "", f"- status: {status}"]
+    if source:
+        block.append(f"- source: {source}")
+    _append_block(path, feature, block)
+    return path
+
+
+def _append_block(path: Path, feature: str, block: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
-        body = path.read_text(encoding="utf-8").rstrip("\n") + "\n"
+        lines, newline = read_lines(path)
+        while lines and not lines[-1].strip():
+            lines.pop()
     else:
-        body = f"# {feature.replace('-', ' ').capitalize()}\n"
-    body += f"\n### {req_id}\n{text}\n\n- status: {status}\n"
-    if source:
-        body += f"- source: {source}\n"
-    path.write_text(body, encoding="utf-8")
-    return path
+        lines, newline = [f"# {feature.replace('-', ' ').capitalize()}"], "\n"
+    write_lines(path, [*lines, "", *block, ""], newline)
 
 
 def set_meta(entry: Entry, key: str, value: str) -> None:
     """Rewrite one metadata line of an entry in its file, adding it if absent."""
-    lines = entry.file.read_text(encoding="utf-8").split("\n")
+    lines, newline = read_lines(entry.file)
     new = f"- {key}: {value}"
     if key in entry.meta_lines:
         lines[entry.meta_lines[key] - 1] = new
     elif entry.meta_lines:
         lines.insert(max(entry.meta_lines.values()), new)
     else:
-        lines[entry.text_end : entry.text_end] = ["", new]
-    entry.file.write_text("\n".join(lines), encoding="utf-8")
+        # After the sentence, or after the heading of an entry that has none.
+        at = entry.text_end or entry.line
+        lines[at:at] = ["", new]
+    write_lines(entry.file, lines, newline)
     entry.meta[key] = value
 
 
@@ -201,15 +245,16 @@ def move_entry(cfg: Config, entry: Entry, folder: str, feature: str) -> Path:
     target = cfg.requirements_dir / folder / f"{feature}.md"
     if target.resolve() == entry.file.resolve():
         return target
-    lines = entry.file.read_text(encoding="utf-8").split("\n")
-    block = "\n".join(lines[entry.line - 1 : entry.end]).strip("\n")
-    rest = "\n".join(lines[: entry.line - 1] + lines[entry.end :])
-    entry.file.write_text(re.sub(r"\n{3,}", "\n\n", rest).rstrip("\n") + "\n", encoding="utf-8")
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.is_file():
-        body = target.read_text(encoding="utf-8").rstrip("\n") + "\n"
-    else:
-        body = f"# {feature.replace('-', ' ').capitalize()}\n"
-    target.write_text(f"{body}\n{block}\n", encoding="utf-8")
+    lines, newline = read_lines(entry.file)
+    block = lines[entry.line - 1 : entry.end]
+    while block and not block[-1].strip():
+        block.pop()
+    # Blank lines are tidied only where the entry was; the rest of the file is kept.
+    before, after = lines[: entry.line - 1], lines[entry.end :]
+    while before and not before[-1].strip():
+        before.pop()
+    while after and not after[0].strip():
+        after.pop(0)
+    write_lines(entry.file, [*before, "", *after] if after else [*before, ""], newline)
+    _append_block(target, feature, block)
     return target

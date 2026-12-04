@@ -104,3 +104,22 @@ def test_doctor_reports_a_broken_config_and_online_failures(repo, monkeypatch):
     (repo / "earsie.toml").write_text("format = 9\n[product]\nname = 'x'\n")
     code, found = checks()
     assert code == 1 and "newer earsie" in found["earsie.toml"]["detail"]
+
+
+def test_doctor_says_which_skill_claude_code_uses(repo):
+    project = repo / ".claude" / "skills" / "earsie"
+    project.mkdir(parents=True)
+    (project / "SKILL.md").write_text("---\nname: earsie\n---\nmy own\n")
+
+    # no user-level skill: the project copy is the one used
+    _, found = checks()
+    assert found["project skill"]["status"] == "warn"
+    assert "the one Claude Code uses" in found["project skill"]["detail"]
+
+    # a user-level skill takes precedence over a project skill of the same name
+    run("install")
+    _, found = checks()
+    assert found["project skill"]["status"] == "warn"
+    detail = found["project skill"]["detail"]
+    assert "not used: your user-level skill takes precedence" in detail
+    assert "instead of your user-level skill" not in detail

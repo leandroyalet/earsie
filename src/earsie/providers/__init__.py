@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..storage.config import Config
-from .base import Provider, ProviderError
+from .base import Invalid, Provider
 
 NAMES = ("linear", "github", "local")
 
@@ -20,4 +20,4 @@ def get(cfg: Config, name: str) -> Provider:
         from .local import Local
 
         return Local(cfg)
-    raise ProviderError(f"unknown tracker '{name}'; use one of: {', '.join(NAMES)}")
+    raise Invalid(f"unknown tracker '{name}'; use one of: {', '.join(NAMES)}")

@@ -161,12 +161,12 @@ def test_local_ticket_edit_flags_requirements_and_relinks(repo):
 
     assert run("ticket", "link", "LOC-1", "--parent", "LOC-2").exit_code == 0
     r = run("ticket", "link", "LOC-1", "--parent", "LOC-3")
-    assert r.exit_code == 3 and "--replace" in r.output
+    assert r.exit_code == 1 and "--replace" in r.output
     assert run("ticket", "link", "LOC-1", "--parent", "LOC-3", "--replace").exit_code == 0
     load = lambda k: json.loads((repo / ".earsie" / "tickets" / f"{k}.json").read_text())  # noqa: E731
     assert load("LOC-1")["parent"] == "LOC-3"
     assert load("LOC-2")["children"] == [] and load("LOC-3")["children"] == ["LOC-1"]
-    assert run("ticket", "link", "LOC-1", "--parent", "LOC-1").exit_code == 3
+    assert run("ticket", "link", "LOC-1", "--parent", "LOC-1").exit_code == 2
     assert run("ticket", "edit", "ENG-1", "--title", "x").exit_code == 2
 
 

@@ -91,15 +91,37 @@ def _strings(value: object, where: str) -> tuple[str, ...]:
     return tuple(" ".join(v.split()) for v in value if v.strip())
 
 
+def _table(value: object, where: str) -> dict:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where} must be a table")
+    return value
+
+
+def _tables(value: object, where: str) -> list[dict]:
+    if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
+        raise ConfigError(f"{where} must be a list of tables, written [[...]]")
+    return value
+
+
 def load(root: Path) -> Config:
     path = root / CONFIG_NAME
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"{path} cannot be read: {e}") from e
+    return parse(root, text)
+
+
+def parse(root: Path, text: str) -> Config:
+    """A Config from the text of earsie.toml; every problem is a ConfigError."""
+    path = root / CONFIG_NAME
+    try:
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}") from e
 
     version = data.get("format", 1)
-    if not isinstance(version, int) or version < 1:
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise ConfigError(f"{path}: format must be a positive whole number")
     if version > FORMAT:
         raise ConfigError(
@@ -107,13 +129,13 @@ def load(root: Path) -> Config:
             f"{FORMAT}); upgrade earsie"
         )
 
-    product = data.get("product", {})
+    product = _table(data.get("product", {}), f"{path}: [product]")
     name = product.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ConfigError(f"{path}: [product] name is required")
 
     components: list[Component] = []
-    for i, raw in enumerate(data.get("components", []), 1):
+    for i, raw in enumerate(_tables(data.get("components", []), f"{path}: components"), 1):
         where = f"{path}: components[{i}]"
         folder, prefix = raw.get("folder", ""), raw.get("prefix", "")
         if not isinstance(folder, str) or not FOLDER_RE.match(folder):
@@ -133,8 +155,8 @@ def load(root: Path) -> Config:
             raise ConfigError(f"{path}: duplicate component {attr}: {', '.join(dupes)}")
 
     severities = {}
-    for rule, sev in data.get("rules", {}).items():
-        if sev not in (OFF, WARNING, ERROR):
+    for rule, sev in _table(data.get("rules", {}), f"{path}: [rules]").items():
+        if not isinstance(sev, str) or sev not in (OFF, WARNING, ERROR):
             raise ConfigError(f'{path}: [rules] {rule} must be "off", "warning" or "error"')
         severities[rule] = sev
 
@@ -145,7 +167,9 @@ def load(root: Path) -> Config:
     if not sources_path.is_absolute():
         sources_path = root / sources_path
 
-    local_key, github_repos, linear_teams = _providers(data.get("providers", {}), path)
+    local_key, github_repos, linear_teams = _providers(
+        _table(data.get("providers", {}), f"{path}: [providers]"), path
+    )
     taken = {c.prefix for c in components}
     for key in (local_key, *github_repos):
         if key in taken:
@@ -157,7 +181,7 @@ def load(root: Path) -> Config:
 
     policies, rules, default, overrides = _policies(data, path)
 
-    vague = data.get("vague_terms", {})
+    vague = _table(data.get("vague_terms", {}), f"{path}: [vague_terms]")
     return Config(
         root=root,
         product=name.strip(),
@@ -179,21 +203,26 @@ def load(root: Path) -> Config:
 
 def _policies(data: dict, path: Path):
     policies = dict(pol.BUILTIN)
-    for name, raw in data.get("policies", {}).items():
+    for name, raw in _table(data.get("policies", {}), f"{path}: [policies]").items():
         where = f"{path}: [policies.{name}]"
         if not isinstance(raw, dict):
             raise ConfigError(f"{where} must be a table")
+        if name in pol.BUILTIN:
+            raise ConfigError(
+                f"{where}: '{name}' is built in and cannot be redefined; give your policy "
+                "another name (and set default_policy to use it by default)"
+            )
         unknown = set(raw) - {"ears", "gherkin"}
         if unknown:
             raise ConfigError(f"{where}: unknown key {', '.join(sorted(unknown))}")
         needs = {k: raw.get(k, pol.OPTIONAL) for k in ("ears", "gherkin")}
         for k, v in needs.items():
-            if v not in pol.NEEDS:
+            if not isinstance(v, str) or v not in pol.NEEDS:
                 raise ConfigError(f'{where} {k} must be "required", "optional" or "none"')
         policies[name] = pol.Policy(name, needs["ears"], needs["gherkin"])
 
     def known(name: object, where: str) -> str:
-        if name not in policies:
+        if not isinstance(name, str) or name not in policies:
             raise ConfigError(
                 f"{where}: unknown policy {name!r}; defined: {', '.join(sorted(policies))}"
             )
@@ -201,7 +230,7 @@ def _policies(data: dict, path: Path):
 
     default = known(data.get("default_policy", pol.DEFAULT), f"{path}: default_policy")
     rules = []
-    for i, raw in enumerate(data.get("policy_rules", []), 1):
+    for i, raw in enumerate(_tables(data.get("policy_rules", []), f"{path}: policy_rules"), 1):
         where = f"{path}: [[policy_rules]] {i}"
         match = raw.get("match", {})
         if not isinstance(match, dict):
@@ -220,7 +249,7 @@ def _policies(data: dict, path: Path):
         rules.append(pol.PolicyRule(dict(match), known(raw.get("policy"), where)))
 
     overrides = {}
-    for key, raw in data.get("tickets", {}).items():
+    for key, raw in _table(data.get("tickets", {}), f"{path}: [tickets]").items():
         where = f'{path}: [tickets."{key}"]'
         if not isinstance(raw, dict):
             raise ConfigError(f"{where} must be a table")
@@ -229,17 +258,26 @@ def _policies(data: dict, path: Path):
 
 
 def _providers(data: dict, path: Path) -> tuple[str, dict[str, str], tuple[str, ...]]:
-    local = data.get("local", {}).get("key", LOCAL_KEY)
+    local = _table(data.get("local", {}), f"{path}: [providers.local]").get("key", LOCAL_KEY)
     if not isinstance(local, str) or not PREFIX_RE.match(local):
         raise ConfigError(f"{path}: [providers.local] key must be upper-case letters and digits")
 
-    teams = _strings(data.get("linear", {}).get("teams", []), f"{path}: [providers.linear] teams")
+    linear = _table(data.get("linear", {}), f"{path}: [providers.linear]")
+    teams = _strings(linear.get("teams", []), f"{path}: [providers.linear] teams")
     for team in teams:
         if not PREFIX_RE.match(team):
             raise ConfigError(f"{path}: [providers.linear] team '{team}' is not a team key")
+        if team == local:
+            raise ConfigError(
+                f"{path}: [providers.linear] team '{team}' is also the key of local tickets; "
+                "change [providers.local] key"
+            )
 
     repos: dict[str, str] = {}
-    for i, raw in enumerate(data.get("github", {}).get("repos", []), 1):
+    github = _table(data.get("github", {}), f"{path}: [providers.github]")
+    for i, raw in enumerate(
+        _tables(github.get("repos", []), f"{path}: [providers.github] repos"), 1
+    ):
         where = f"{path}: [[providers.github.repos]] {i}"
         repo, key = raw.get("repo", ""), raw.get("key", "")
         if not isinstance(repo, str) or not REPO_RE.match(repo):
@@ -353,5 +391,12 @@ def add_component(root: Path, component: Component) -> None:
         len(lines),
     )
     lines[at:at] = block
-    path.write_text("\n".join(lines), encoding="utf-8")
-    load(root)  # fail loudly if the result is not valid
+    text = "\n".join(lines)
+    try:
+        parse(root, text)  # before writing: earsie.toml is never left broken
+    except ConfigError as e:
+        raise ConfigError(
+            f"{e}\nNothing was changed. earsie.toml declares its components in a way "
+            "add-component cannot extend; add the [[components]] block by hand"
+        ) from e
+    path.write_text(text, encoding="utf-8")

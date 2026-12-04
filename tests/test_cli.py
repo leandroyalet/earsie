@@ -129,8 +129,12 @@ def test_init_installs_the_skill_only_when_asked_and_can_refresh_it(repo):
     assert run("init", "--update-skill").exit_code == 0
     text = skill.read_text()
     assert text.startswith("---\nname: earsie\n")
-    skill.write_text("stale")
-    r = run("init", "--update-skill")
+    assert "is up to date" in run("init", "--update-skill").output
+    skill.write_text("my own edits")
+    r = run("init", "--update-skill")  # an edited copy is kept unless --force
+    assert r.exit_code == 1 and "--force" in r.output
+    assert skill.read_text() == "my own edits"
+    r = run("init", "--update-skill", "--force")
     assert r.exit_code == 0, r.output
     assert skill.read_text() == text
     assert (repo / "earsie.toml").read_text().startswith("# earsie configuration")

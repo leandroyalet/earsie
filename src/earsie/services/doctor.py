@@ -60,13 +60,25 @@ def run(start: Path | None = None, online: bool = False) -> list[Check]:
         return out
     add(OK, "earsie.toml", f"{root / config.CONFIG_NAME} (format {config.FORMAT})")
 
-    project_state, detail = install.state(install.project_dir(root))
-    if project_state == "outdated":
+    # With the same name in both places, Claude Code runs the personal skill
+    # (~/.claude/skills), so a project copy only matters when there is none.
+    project = install.project_dir(root)
+    project_state, detail = install.state(project)
+    shadowed = skill_state != "missing"
+    if project_state != "missing" and shadowed:
+        status = OK if project_state == "current" else WARN
+        add(
+            status,
+            "project skill",
+            f"{project} ({detail}); not used: your user-level skill takes precedence"
+            + ("" if status == OK else f"; delete {project} if you do not need it"),
+        )
+    elif project_state == "outdated":
         add(WARN, "project skill", f"outdated ({detail}); run 'earsie init --update-skill'")
     elif project_state == "edited":
-        add(WARN, "project skill", f"{detail}; it is used instead of your user-level skill")
+        add(WARN, "project skill", f"{detail}; this copy is the one Claude Code uses here")
     elif project_state == "current":
-        add(OK, "project skill", str(install.project_dir(root)))
+        add(OK, "project skill", str(project))
 
     add(
         OK if _writable(cfg.sources_dir) else FAIL,

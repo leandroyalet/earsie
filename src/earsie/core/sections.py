@@ -15,35 +15,86 @@ SCENARIOS_TITLE = "Acceptance criteria (Gherkin)"
 MANAGED = (REQUIREMENTS_TITLE, SCENARIOS_TITLE)
 
 _HEADING = re.compile(r"^#{1,6}[ \t]+(.*?)[ \t]*$")
-_FENCE = re.compile(r"^(`{3,}|~{3,})")
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_LIST_ITEM = re.compile(r"^\s*\d+\\?[.)][ \t]+\S")  # also "1\. ", as some trackers save it
+
+
+def fenced_blocks(lines: list[str]) -> dict[int, int]:
+    """Fenced code blocks, as {first line: last line}, following CommonMark.
+
+    A backtick fence's info string has no backticks (so "```x``` is ..." is
+    inline code, not a fence), a fence closes on a bare run of the same
+    character at least as long, and a fence that never closes is ignored.
+    """
+    out: dict[int, int] = {}
+    i = 0
+    while i < len(lines):
+        m = _FENCE_OPEN.match(lines[i])
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            run = m.group(1)
+            close = re.compile(rf"^ {{0,3}}{re.escape(run[0])}{{{len(run)},}}[ \t]*$")
+            end = next((j for j in range(i + 1, len(lines)) if close.match(lines[j])), None)
+            if end is not None:
+                out[i] = end
+                i = end + 1
+                continue
+        i += 1
+    return out
 
 
 def _split(description: str) -> tuple[list[list[str]], list[str]]:
     """(segments outside the managed sections, lines of the managed sections).
 
-    A managed section runs from its heading to the next heading or the end.
-    Headings inside fenced code blocks are not headings.
+    A managed section holds only what earsie writes there: its heading, blank
+    lines, and a numbered list (requirements) or fenced blocks (scenarios).
+    It ends at the next heading or at the first line earsie would not have
+    written, so text someone adds after it is theirs: it is kept, and counted
+    in the content hash. Headings inside fenced code blocks are not headings.
     """
     lines = description.replace("\r\n", "\n").split("\n")
+    fences = fenced_blocks(lines)
     segments: list[list[str]] = [[]]
     managed: list[str] = []
-    skipping, fence = False, None
-    for line in lines:
-        stripped = line.strip()
-        if fence:
-            if stripped.startswith(fence):
-                fence = None
-        elif m := _FENCE.match(stripped):
-            fence = m.group(1)
-        elif h := _HEADING.match(line):
+    section: str | None = None  # the managed section being read, if any
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if i in fences:
+            block = lines[i : fences[i] + 1]
+            if section == SCENARIOS_TITLE:
+                managed += block
+            else:
+                section = None
+                segments[-1] += block
+            i = fences[i] + 1
+            continue
+        if h := _HEADING.match(line):
             if h.group(1) in MANAGED:
-                skipping = True
+                section = h.group(1)
                 segments.append([])
                 managed.append(line)
+                i += 1
                 continue
-            skipping = False
-        (managed if skipping else segments[-1]).append(line)
+            section = None
+        elif (
+            section
+            and line.strip()
+            and not (section == REQUIREMENTS_TITLE and _LIST_ITEM.match(line))
+        ):
+            section = None  # text earsie did not write: it belongs to the description
+        (managed if section else segments[-1]).append(line)
+        i += 1
     return segments, managed
+
+
+def _trim(text: str) -> str:
+    """Without leading and trailing blank lines; indentation is kept."""
+    lines = text.split("\n")
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines).rstrip()
 
 
 def managed_text(description: str) -> str:
@@ -56,8 +107,7 @@ def strip_sections(description: str) -> str:
     segments, _ = _split(description)
     if len(segments) == 1:
         return description.replace("\r\n", "\n")
-    texts = ["\n".join(s) for s in segments]
-    parts = [texts[0].rstrip()] + [t.strip() for t in texts[1:]]
+    parts = [_trim("\n".join(s)) for s in segments]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -75,7 +125,7 @@ def render_scenarios(scenarios: list[str]) -> str:
 
 def with_sections(description: str, sections: list[str]) -> str:
     """The description with the managed sections replaced, or added at the end."""
-    base = strip_sections(description).strip()
+    base = _trim(strip_sections(description))
     managed = "\n\n".join(s.strip() for s in sections if s.strip())
     return "\n\n".join(p for p in (base, managed) if p) + "\n"
 

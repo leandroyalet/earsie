@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from ..core.gherkin import DRAFT_TAG, FeatureFile, parse
 from .config import Config
+from .requirements import read_lines, write_lines
+
+_DRAFT = re.compile(rf"(?<!\S){re.escape(DRAFT_TAG)}(?!\S)[ \t]*")
 
 
 def files(cfg: Config) -> list[Path]:
@@ -15,7 +19,8 @@ def files(cfg: Config) -> list[Path]:
 
 
 def load(path: Path) -> FeatureFile:
-    return parse(path.read_text(encoding="utf-8"))
+    lines, _ = read_lines(path)  # a BOM is removed by the parser
+    return parse("\n".join(lines))
 
 
 def load_all(cfg: Config) -> list[tuple[Path, FeatureFile]]:
@@ -23,17 +28,23 @@ def load_all(cfg: Config) -> list[tuple[Path, FeatureFile]]:
 
 
 def remove_draft_tags(path: Path, lines_with_tags: set[int]) -> None:
-    """Remove @draft from the given tag lines (1-based); drop lines left empty."""
-    lines = path.read_text(encoding="utf-8").split("\n")
+    """Remove @draft from the given tag lines (1-based); drop lines left empty.
+
+    Only the @draft tag and the space after it are removed: other tags, a
+    trailing comment, line endings and every other line stay as they are.
+    """
+    lines, newline = read_lines(path)
     for n in sorted(lines_with_tags, reverse=True):
         line = lines[n - 1]
-        tags = line.split()
-        if DRAFT_TAG not in tags:
+        comment = re.search(r"(?:^|\s)#", line)
+        code, rest = (line[: comment.start()], line[comment.start() :]) if comment else (line, "")
+        if DRAFT_TAG not in code.split():
             continue
-        kept = [t for t in tags if t != DRAFT_TAG]
-        if kept:
-            indent = line[: len(line) - len(line.lstrip())]
-            lines[n - 1] = indent + " ".join(kept)
+        code = _DRAFT.sub("", code)
+        if code.strip():
+            lines[n - 1] = code.rstrip() + rest
+        elif rest.strip():
+            lines[n - 1] = line[: len(line) - len(line.lstrip())] + rest.strip()
         else:
             del lines[n - 1]
-    path.write_text("\n".join(lines), encoding="utf-8")
+    write_lines(path, lines, newline)

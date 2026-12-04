@@ -50,6 +50,8 @@ class Scenario:
     steps: list[Step] = field(default_factory=list)
     outline: bool = False
     examples: list[list[str]] = field(default_factory=list)  # header row of each Examples
+    examples_lines: list[int] = field(default_factory=list)  # line of each Examples keyword
+    step_args: list[str] = field(default_factory=list)  # step tables and doc strings
     lines: list[str] = field(default_factory=list)  # source text, for publishing
     findings: list[Finding] = field(default_factory=list)
 
@@ -73,6 +75,7 @@ class FeatureFile:
     scenarios: list[Scenario] = field(default_factory=list)
     background: list[str] = field(default_factory=list)
     problems: list[tuple[int, Finding]] = field(default_factory=list)  # not tied to a scenario
+    header_tag_lines: list[int] = field(default_factory=list)  # tags of Feature and Rule
 
     def background_text(self) -> str:
         return textwrap.dedent("\n".join(self.background)).strip("\n")
@@ -107,12 +110,15 @@ def parse(source: str) -> FeatureFile:
         elif current is not None and block in ("scenario", "examples"):
             current.lines.append(raw)
 
+    source = source.removeprefix("\ufeff")
     for lineno, raw in enumerate(source.replace("\r\n", "\n").split("\n"), 1):
         s = raw.strip()
         if fence:
             keep(raw)
             if s.startswith(fence):
                 fence = None
+            elif current is not None and block == "scenario":
+                current.step_args.append(raw)
             continue
         if not s:
             continue
@@ -122,6 +128,8 @@ def parse(source: str) -> FeatureFile:
             continue
         if s.startswith("@"):
             tags = s.split()
+            if any(t.startswith("#") for t in tags):  # "@tag # comment"
+                tags = tags[: next(i for i, t in enumerate(tags) if t.startswith("#"))]
             if not all(t.startswith("@") and len(t) > 1 for t in tags):
                 problem(lineno, "gherkin-structure", "A tag line may contain only @tags.")
             pending += [t for t in tags if t.startswith("@")]
@@ -138,8 +146,10 @@ def parse(source: str) -> FeatureFile:
                 if ff.name is not None:
                     problem(lineno, "gherkin-structure", "Only one Feature per file.")
                 ff.name, feature_tags, block, current = title, pending, None, None
+                ff.header_tag_lines += pending_lines
             elif keyword == "Rule":
                 rule_tags, block, current = pending, None, None
+                ff.header_tag_lines += pending_lines
             elif keyword == "Background":
                 block, current = "background", None
                 ff.background.append(raw)
@@ -149,6 +159,10 @@ def parse(source: str) -> FeatureFile:
                 else:
                     block, table = "examples", "examples-header"
                     current.lines.append(raw)
+                    current.examples.append([])
+                    current.examples_lines.append(lineno)
+                    current.tags += pending  # tags on Examples count for the scenario
+                    current.tag_lines += pending_lines
             else:
                 current = Scenario(
                     name=title,
@@ -191,7 +205,7 @@ def parse(source: str) -> FeatureFile:
             cells = _cells(s)
             keep(raw)
             if table == "examples-header":
-                current.examples.append(cells)
+                current.examples[-1] = cells
                 table, width = "examples-row", len(cells)
             elif table in ("examples-row", "step"):
                 if width and len(cells) != width:
@@ -201,6 +215,8 @@ def parse(source: str) -> FeatureFile:
                         f"This row has {len(cells)} cells; expected {width}.",
                     )
                 width = width or len(cells)
+                if table == "step" and current is not None and block == "scenario":
+                    current.step_args.append(s)
             else:
                 problem(lineno, "gherkin-structure", "A table must follow a step or Examples.")
             continue
@@ -286,13 +302,19 @@ def _scenario_findings(sc: Scenario) -> list[Finding]:
         if not sc.examples:
             out.append(Finding("gherkin-outline", ERROR, "A Scenario Outline needs Examples."))
         else:
-            columns = {c for header in sc.examples for c in header}
-            missing = sorted(
-                {p for st in sc.steps for p in _PLACEHOLDER.findall(st.text)} - columns
-            )
-            if missing:
-                names = ", ".join(f"<{m}>" for m in missing)
-                out.append(Finding("gherkin-outline", ERROR, f"No Examples column for {names}."))
+            used = {p for st in sc.steps for p in _PLACEHOLDER.findall(st.text)}
+            used |= {p for arg in sc.step_args for p in _PLACEHOLDER.findall(arg)}
+            for header, line in zip(sc.examples, sc.examples_lines, strict=True):
+                missing = sorted(used - set(header))
+                if missing:
+                    names = ", ".join(f"<{m}>" for m in missing)
+                    out.append(
+                        Finding(
+                            "gherkin-outline",
+                            ERROR,
+                            f"The Examples on line {line} have no column for {names}.",
+                        )
+                    )
     return out
 
 

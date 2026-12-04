@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
@@ -22,11 +23,22 @@ class Response:
     data: object  # parsed JSON, or None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirects are not followed: the token must not go to another host, and a
+    write must not turn into something else. A 3xx comes back as an answer."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: PLR0913
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def _send(method: str, url: str, headers: dict[str, str], body: bytes | None):
     """One HTTP exchange: (status, headers, raw body). Replaced in tests."""
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as r:
+        with _opener.open(request, timeout=TIMEOUT) as r:
             return r.status, dict(r.headers.items()), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers.items()) if e.headers else {}, e.read()
@@ -50,7 +62,7 @@ def request(
     for attempt in (1, 2):
         try:
             status, raw_headers, raw = _send(method, url, headers, body)
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
             if retry and attempt == 1:
                 continue
             raise Unavailable(f"could not reach {url}: {getattr(e, 'reason', e)}") from e

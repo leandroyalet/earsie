@@ -18,6 +18,7 @@ from .base import (
     UPDATE_DESCRIPTION,
     AuthError,
     Conflict,
+    Invalid,
     NotFound,
     ProviderError,
     RateLimited,
@@ -49,7 +50,7 @@ def api_key() -> str:
 
 def _check_key(key: str) -> None:
     if not TICKET_KEY_RE.match(key):
-        raise ProviderError(f"'{key}' is not an issue identifier such as ENG-123")
+        raise Invalid(f"'{key}' is not an issue identifier such as ENG-123")
 
 
 class Linear:
@@ -170,7 +171,7 @@ class Linear:
         labels: list[str] | None = None,
     ) -> Ticket:
         if not scope:
-            raise ProviderError("Linear needs a team: pass --team, e.g. --team ENG")
+            raise Invalid("Linear needs a team: pass --team, e.g. --team ENG")
         issue_input: dict = {
             "teamId": self._team_id(scope),
             "title": title,
@@ -204,7 +205,7 @@ class Linear:
 
     def set_parent(self, key: str, parent: str, replace: bool = False) -> None:
         if key == parent:
-            raise ProviderError(f"{key} cannot be its own parent")
+            raise Invalid(f"{key} cannot be its own parent")
         child = self._issue(key)
         current = (child.get("parent") or {}).get("identifier")
         if current == parent:

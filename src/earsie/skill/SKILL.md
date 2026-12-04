@@ -142,8 +142,9 @@ Feature: Refunds
     Then the refund waits for manager approval
 ```
 
-- Tag each scenario with the IDs of the requirements it tests, and with
-  `@draft`. Only the user removes `@draft`, with `earsie approve <file>`.
+- Tag each scenario with the IDs of the requirements it tests (`@ENG-123.1`,
+  `@PLAT-004`; a ticket key such as `@ENG-123` does not link anything), and
+  with `@draft`. Only the user removes `@draft`, with `earsie approve <file>`.
 - One behaviour per scenario: Given (context), When (one action), Then
   (observable outcome). Use Scenario Outline with Examples for the same
   behaviour over several values.
@@ -176,7 +177,8 @@ Only when the user asks to publish or update a specific ticket:
 1. `earsie publish ENG-123` fetches the ticket and shows the change to its
    description: an updated "Requirements (EARS)" section and, when the policy
    allows and scenarios are approved, an "Acceptance criteria (Gherkin)"
-   section. The rest of the description is never touched.
+   section. The rest of the description is never touched; text someone wrote
+   under a published section is kept, and shows as a ticket change to review.
 2. If it says `blocked:`, explain the reasons (drafts not approved, the
    ticket changed and requirements need review, the policy is not met) and
    stop.

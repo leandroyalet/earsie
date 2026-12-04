@@ -11,7 +11,7 @@ from ..core.model import TICKET_KEY_RE, Ticket
 from ..storage import requirements as store
 from ..storage import tickets
 from ..storage.config import Config
-from .base import CREATE, PARENTS, UPDATE_DESCRIPTION, Conflict, NotFound, ProviderError
+from .base import CREATE, PARENTS, UPDATE_DESCRIPTION, Conflict, Invalid
 
 
 class Local:
@@ -26,7 +26,7 @@ class Local:
     def get(self, key: str) -> Ticket:
         ticket = tickets.load(self.cfg, key)
         if ticket is None or ticket.provider != "local":
-            raise NotFound(f"{key}: no local ticket with this key")
+            raise Invalid(f"{key}: no local ticket with this key")
         return ticket
 
     def check_access(self) -> None:
@@ -63,6 +63,10 @@ class Local:
         parent: str | None = None,
         labels: list[str] | None = None,
     ) -> Ticket:
+        if not title.strip():
+            raise Invalid("a ticket needs a title")
+        if parent and tickets.provider_for(self.cfg, parent) == "local":
+            self.get(parent)  # before anything is written, so a failure leaves nothing behind
         key = self.cfg.local_key
         in_use = [
             int(m.group(2))
@@ -87,8 +91,19 @@ class Local:
     def set_parent(self, key: str, parent: str, replace: bool = False) -> None:
         child = self.get(key)
         if parent == key:
-            raise ProviderError(f"{key} cannot be its own parent")
+            raise Invalid(f"{key} cannot be its own parent")
         new_parent = self.get(parent) if tickets.provider_for(self.cfg, parent) == "local" else None
+        ancestor, seen = new_parent, set()
+        while ancestor is not None and ancestor.identifier not in seen:
+            if ancestor.identifier == key:
+                raise Invalid(f"{parent} is under {key}; {key} cannot be its child")
+            seen.add(ancestor.identifier)
+            up = ancestor.parent
+            ancestor = (
+                tickets.load(self.cfg, up)
+                if up and tickets.provider_for(self.cfg, up) == "local"
+                else None
+            )
         if child.parent and child.parent != parent:
             if not replace:
                 raise Conflict(f"{key} already has the parent {child.parent}; use --replace")
@@ -110,6 +125,8 @@ class Local:
         labels: list[str] | None = None,
     ) -> tuple[str, Ticket]:
         old = self.get(key)
+        if title is not None and not title.strip():
+            raise Invalid("a ticket needs a title")
         changes = {
             k: v
             for k, v in (("title", title), ("description", description), ("labels", labels))

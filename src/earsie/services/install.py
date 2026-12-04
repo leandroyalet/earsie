@@ -20,6 +20,19 @@ from .. import __version__
 SKILL_DIR = Path(".claude") / "skills" / "earsie"
 STAMP = ".earsie-install.json"
 
+# SKILL.md as shipped by earlier earsie versions. Copies written before the
+# stamp existed (earsie 0.1 'init') are recognised by these, so they count as
+# outdated rather than edited.
+PREVIOUS = frozenset(
+    {
+        "1f94b653c06e3780a82b0d42d80528649532f1fa3006bd3e390a01806cdcb18a",
+        "412401e3492460019f49a29802307a3dd20ffa1726e0d191d1178ab47a155a99",
+        "7f201593cf80a2f1ffb30bc9e922949f10f7b1ca05f2bd35e73646d3b305cde9",
+        "8732c5fdc19dd7427436305bc8f6a615be775b3a657ea2356eff5af1c7ff4cf7",
+        "9eb8da8e720c15c83a621eb0fd3275ac8877546b02b2c4326ab6770d88827e13",
+    }
+)
+
 INSTALLED, UPDATED, UNCHANGED, REFUSED = "installed", "updated", "unchanged", "refused"
 
 
@@ -71,6 +84,8 @@ def state(folder: Path) -> tuple[str, str]:
     stamp = _stamp(folder)
     if stamp.get("sha256") == _sha(current):
         return "outdated", f"from earsie {stamp.get('version', '?')}"
+    if not stamp and _sha(current) in PREVIOUS:
+        return "outdated", "from an earlier earsie"
     return "edited", "changed since earsie wrote it" if stamp else "not written by earsie install"
 
 

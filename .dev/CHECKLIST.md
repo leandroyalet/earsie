@@ -23,6 +23,13 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
 - [x] Phase 5: GitHub adapter [test_github, against tests/fake_github.py]
 - [x] Phase 6: install, doctor, skill, README [test_install]
 - [x] Tests cannot touch the real home directory (conftest: isolated_home)
+- [x] Code review of 0.2.0: publish keeps text added under a section, GitHub
+      non-2xx writes fail, CommonMark fences, local tickets re-hashed on read,
+      parent checked before create, approve edits only tag lines, one
+      line-splitting rule for requirement files, CRLF/BOM kept, config types,
+      add-component validates before writing, exit codes 1/2/3, Gherkin
+      placeholders per Examples, Examples tags, ticket keys as plain tags
+      [test_review_fixes]
 
 ## Not yet verified against the real services
 
@@ -47,6 +54,15 @@ The fakes encode what the adapters send and expect. Each item needs one real run
   reads them as structure.
 - The check right before a publish write compares `updatedAt`; neither tracker offers a
   true compare-and-swap, so a change in the same second can be missed.
+
+- In a "Requirements (EARS)" section every numbered item is earsie's: an item
+  someone adds there is replaced on the next publish (the diff shows it first).
+- A snapshot stored by an earlier version keeps the hash computed then. For a
+  description with text after a published section, or a heading inside a code
+  block, the first fetch after upgrading may report a change that needs
+  `trace --reviewed`.
+- No comma is required between the last clause and the subject
+  ("When a user signs in the platform shall ...").
 
 ## Future
 

@@ -33,7 +33,11 @@ class RateLimited(ProviderError):
 
 
 class Conflict(ProviderError):
-    pass
+    """Refused because the ticket is not in the state the command expects. Exit 1."""
+
+
+class Invalid(ProviderError):
+    """The request itself is wrong (a bad key, a missing local ticket). Exit 2."""
 
 
 class Unavailable(ProviderError):

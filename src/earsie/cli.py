@@ -7,21 +7,16 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from typer.core import TyperGroup
 
 from .core.ears import ORDER, PATTERNS, build
 from .core.model import ERROR, Finding
-from .providers.base import ProviderError
+from .providers.base import Conflict, Invalid, ProviderError
 from .services import requirements as reqs
 from .services import tickets as ticket_service
 from .services.check import Report, Result, check_repo, check_sentence
 from .storage import config, tickets
 from .storage import requirements as store
-
-app = typer.Typer(
-    no_args_is_help=True,
-    add_completion=False,
-    help="Validate, author and organize software requirements written in EARS.",
-)
 
 
 def _fail(message: str) -> typer.Exit:
@@ -30,8 +25,34 @@ def _fail(message: str) -> typer.Exit:
 
 
 def _provider_fail(error: ProviderError) -> typer.Exit:
+    """Exit 2 for a wrong request, 1 for a refusal, 3 for a tracker or network failure."""
     typer.echo(f"error: {error}", err=True)
-    return typer.Exit(3)
+    return typer.Exit(2 if isinstance(error, Invalid) else 1 if isinstance(error, Conflict) else 3)
+
+
+class _Group(TyperGroup):
+    """Turns the errors any command can meet into a message and an exit code."""
+
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except ProviderError as e:
+            raise _provider_fail(e) from e
+        except (
+            config.ConfigError,
+            tickets.TicketError,
+            store.StoreError,
+            UnicodeDecodeError,
+        ) as e:
+            raise _fail(str(e)) from e
+
+
+app = typer.Typer(
+    cls=_Group,
+    no_args_is_help=True,
+    add_completion=False,
+    help="Validate, author and organize software requirements written in EARS.",
+)
 
 
 def _load() -> config.Config:
@@ -42,6 +63,8 @@ def _load() -> config.Config:
 
 
 # ---------------------------------------------------------------- init
+
+SKILL_PATH = ".claude/skills/earsie/SKILL.md"
 
 
 def _parse_component(spec: str) -> config.Component:
@@ -56,11 +79,16 @@ def _parse_component(spec: str) -> config.Component:
     return config.Component(folder, prefix, (" ".join(subject.split()),))
 
 
-def _install_skill(root: Path) -> Path:
+def _install_skill(root: Path, force: bool = False) -> str:
     """Copy the Claude Code skill shipped with earsie into a requirements repo."""
     from .services import install as inst
 
-    return inst.install(inst.project_dir(root), force=True).path
+    r = inst.install(inst.project_dir(root), force=force)
+    where = r.path.relative_to(root)
+    if r.action == inst.REFUSED:
+        typer.echo(f"Left {where} as it is: {r.detail}", err=True)
+        raise typer.Exit(1)
+    return {inst.UNCHANGED: f"{where} is up to date"}.get(r.action, f"Updated {where}")
 
 
 @app.command()
@@ -85,6 +113,9 @@ def init(
             "--skill", help="Also put the Claude Code skill in this repo (see 'earsie install')."
         ),
     ] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="With --update-skill: replace a copy you have edited.")
+    ] = False,
 ) -> None:
     """Create earsie.toml and the requirements/ layout."""
     root = path.resolve()
@@ -92,7 +123,7 @@ def init(
     if update_skill:
         if not target.exists():
             raise _fail(f"{target} not found; run 'earsie init' without --update-skill first")
-        typer.echo(f"Updated {_install_skill(root).relative_to(root)}")
+        typer.echo(_install_skill(root, force=force))
         return
     if target.exists():
         raise _fail(f"{target} already exists")
@@ -116,7 +147,8 @@ def init(
         (root / config.REQUIREMENTS_DIR / c.folder).mkdir(parents=True, exist_ok=True)
     typer.echo(f"Created {target}")
     if skill:
-        typer.echo(f"Created {_install_skill(root).relative_to(root)}  (Claude Code skill)")
+        _install_skill(root)
+        typer.echo(f"Created {SKILL_PATH}  (Claude Code skill)")
     for c in components:
         typer.echo(
             f"Created {config.REQUIREMENTS_DIR}/{c.folder}/  ({c.prefix}, '{c.subjects[0]}')"
@@ -898,7 +930,13 @@ def ticket_create(
     yes: Annotated[bool, typer.Option("--yes", help="Create it in the tracker.")] = False,
 ) -> None:
     """Create a ticket. In Linear or GitHub only with --yes; without it, show what is sent."""
+    from . import providers
+
     cfg = _load()
+    if provider not in providers.NAMES:
+        raise _fail(f"unknown tracker '{provider}'; use one of: {', '.join(providers.NAMES)}")
+    if not title.strip():
+        raise _fail("a ticket needs a title")
     body = _description(description, description_file)
     scope = team or repo
     if provider != "local" and not yes:

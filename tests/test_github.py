@@ -78,12 +78,12 @@ def test_create_and_link(github):
 
     github.add("acme/billing", 3, "Other parent")
     r = run("ticket", "link", "BGH-2", "--parent", "BGH-3", "--yes")
-    assert r.exit_code == 3 and "already has the parent BGH-1" in r.output
+    assert r.exit_code == 1 and "already has the parent BGH-1" in r.output
     assert run("ticket", "link", "BGH-2", "--parent", "BGH-3", "--replace", "--yes").exit_code == 0
     assert github.issues[("acme/billing", 2)]["parent"] == ("acme/billing", 3)
 
     r = run("ticket", "create", "github", "--title", "x", "--yes")
-    assert r.exit_code == 3 and "needs a repo" in r.output
+    assert r.exit_code == 2 and "needs a repo" in r.output
     r = run("ticket", "create", "github", "--repo", "acme/unknown", "--title", "x", "--yes")
     assert r.exit_code == 2 and "has no key" in r.output
     r = run("ticket", "link", "BGH-2", "--parent", "ENG-1", "--yes")

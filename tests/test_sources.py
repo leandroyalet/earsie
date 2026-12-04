@@ -236,7 +236,7 @@ def test_publishing_the_section_does_not_cause_drift(repo):
 def test_section_in_the_middle_is_replaced_and_real_changes_still_drift(repo):
     from earsie.core import sections
 
-    text = "Intro.\n\n## Requirements (EARS)\n\n- **X-1.1** old\n\n## Notes\n\nKeep me.\n"
+    text = "Intro.\n\n## Requirements (EARS)\n\n1. old\n\n## Notes\n\nKeep me.\n"
     assert sections.strip_sections(text) == "Intro.\n\n## Notes\n\nKeep me."
     assert sections.with_sections(text, ["## Requirements (EARS)\n\n- new\n"]) == (
         "Intro.\n\n## Notes\n\nKeep me.\n\n## Requirements (EARS)\n\n- new\n"

@@ -25,6 +25,7 @@ from .base import (
     UPDATE_DESCRIPTION,
     AuthError,
     Conflict,
+    Invalid,
     NotFound,
     ProviderError,
     RateLimited,
@@ -111,6 +112,9 @@ class GitHub:
             raise ProviderError(f"GitHub: {message or 'request rejected'}")
         if r.status >= 500:
             raise Unavailable(f"GitHub is not answering (HTTP {r.status})")
+        if not 200 <= r.status < 300:
+            detail = f": {message}" if message else ""
+            raise ProviderError(f"GitHub answered HTTP {r.status} to {method} {path}{detail}")
         return r
 
     def _graphql(self, query: str, variables: dict, read: bool = True) -> dict:
@@ -127,6 +131,8 @@ class GitHub:
             raise RateLimited("GitHub rate limit reached; try again later")
         if r.status >= 500:
             raise Unavailable(f"GitHub is not answering (HTTP {r.status})")
+        if 300 <= r.status < 400:
+            raise ProviderError(f"GitHub answered HTTP {r.status} to a GraphQL request")
         payload = r.data if isinstance(r.data, dict) else {}
         errors = payload.get("errors") or []
         if errors:
@@ -149,7 +155,7 @@ class GitHub:
         team, _, number = key.partition("-")
         repo = self.cfg.github_repos.get(team)
         if repo is None or not number.isdigit():
-            raise ProviderError(f"{key} is not an issue of a repo listed in earsie.toml")
+            raise Invalid(f"{key} is not an issue of a repo listed in earsie.toml")
         return repo, int(number)
 
     def _key_for(self, repo: str, number: int) -> str:
@@ -237,16 +243,33 @@ class GitHub:
         labels: list[str] | None = None,
     ) -> Ticket:
         if not scope:
-            raise ProviderError("GitHub needs a repo: pass --repo owner/name")
+            raise Invalid("GitHub needs a repo: pass --repo owner/name")
+        # Everything that can be checked is checked before the issue exists, so a
+        # failure does not leave an issue behind that a second run would duplicate.
+        parent_id = None
+        if parent:
+            parent_id = self._issue(parent)["id"]
+            if not self._relations:
+                raise ProviderError(
+                    "this GitHub server has no sub-issues; create it without --parent"
+                )
         payload: dict = {"title": title, "body": description}
         if labels:
             payload["labels"] = labels
         r = self._rest("POST", f"/repos/{scope}/issues", payload)
-        number = r.data["number"]
-        key = self._key_for(scope, number)
-        if parent:
-            self._add_sub_issue(self._issue(parent)["id"], r.data["node_id"], replace=False)
-        return self.get(key)
+        data = r.data if isinstance(r.data, dict) else {}
+        if not isinstance(data.get("number"), int) or not isinstance(data.get("node_id"), str):
+            raise ProviderError(
+                f"GitHub answered HTTP {r.status} without the new issue; check {scope} "
+                "on GitHub before trying again, an issue may have been created"
+            )
+        key = self._key_for(scope, data["number"])
+        try:
+            if parent_id:
+                self._add_sub_issue(parent_id, data["node_id"], replace=False)
+            return self.get(key)
+        except ProviderError as e:
+            raise ProviderError(f"created {key} ({scope}#{data['number']}), then: {e}") from e
 
     def _add_sub_issue(self, parent_id: str, child_id: str, replace: bool) -> None:
         if not self._relations:
@@ -261,7 +284,7 @@ class GitHub:
 
     def set_parent(self, key: str, parent: str, replace: bool = False) -> None:
         if key == parent:
-            raise ProviderError(f"{key} cannot be its own parent")
+            raise Invalid(f"{key} cannot be its own parent")
         child = self._issue(key)
         current = child.get("parent")
         current_key = (
@@ -278,4 +301,7 @@ class GitHub:
     def update_description(self, key: str, description: str) -> Ticket:
         repo, number = self._locate(key)
         self._rest("PATCH", f"/repos/{repo}/issues/{number}", {"body": description})
-        return self.get(key)
+        try:
+            return self.get(key)
+        except ProviderError as e:
+            raise ProviderError(f"{key} was updated, but reading it back failed: {e}") from e

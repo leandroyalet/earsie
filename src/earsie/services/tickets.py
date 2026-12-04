@@ -66,8 +66,11 @@ def store_all(cfg: Config, items: list[Ticket]) -> list[Stored]:
     return out
 
 
-def fetch(cfg: Config, refs: list[str], children: bool = False, limit: int = 100) -> list[Stored]:
-    """Read tickets from their trackers and store them. With `children`, follow sub-tickets."""
+def fetch(cfg: Config, refs: list[str], children: bool = False, limit: int = 500) -> list[Stored]:
+    """Read tickets from their trackers and store them. With `children`, follow sub-tickets.
+
+    Stops with an error past `limit` tickets rather than storing part of a tree silently.
+    """
     queue = [resolve_key(cfg, r) for r in refs]
     seen: set[str] = set()
     fetched: list[Ticket] = []
@@ -84,6 +87,11 @@ def fetch(cfg: Config, refs: list[str], children: bool = False, limit: int = 100
         fetched.append(ticket)
         if children:
             queue += [c for c in ticket.children if TICKET_KEY_RE.match(c)]
+    if [k for k in queue if k not in seen]:
+        raise tickets.TicketError(
+            f"more than {limit} tickets under {', '.join(refs)}; nothing was stored. "
+            "Fetch smaller parts of the tree"
+        )
     return store_all(cfg, fetched)
 
 

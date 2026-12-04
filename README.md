@@ -27,7 +27,9 @@ Both `install` and `doctor` are safe to run any time.
 To update: `uv tool upgrade earsie && earsie install`. `install` replaces a
 skill file it wrote earlier, and leaves one you have edited alone unless you
 pass `--force`. `earsie install --project .` puts the skill in one project
-instead.
+instead (`earsie init --update-skill` refreshes it, with the same rule). When
+both exist, Claude Code uses the one in `~/.claude/skills/`; `earsie doctor`
+says which.
 
 ## Requirements repo
 
@@ -102,12 +104,16 @@ Feature: Refunds
 ```
 
 `earsie check` checks their structure (a Feature, steps in Given/When/Then
-order, a Then in every scenario, Examples for every outline placeholder,
-consistent tables, closed doc strings) and that every tag names a requirement
-that exists. `@draft` marks a scenario not yet approved;
+order, a Then in every scenario, a column in every Examples table for each
+outline placeholder, consistent tables, closed doc strings) and that every
+requirement tag names a requirement that exists. A requirement tag is a
+derived ID (`@ENG-123.1`) or one with a component prefix (`@PLAT-001`); other
+tags, such as ticket keys (`@ENG-123`), are left alone. Tags on `Examples`
+count for their scenario. `@draft` marks a scenario not yet approved;
 `earsie approve requirements/billing-app/refunds.feature [--scenario NAME]`
-removes it from scenarios with no errors. `earsie trace` lists the scenarios
-of each requirement.
+removes it from scenarios with no errors, changing nothing else in the file.
+Only approved scenarios with no errors count as acceptance criteria. `earsie
+trace` lists the scenarios of each requirement.
 
 ## Tickets and policies
 
@@ -139,7 +145,8 @@ policy = "story"
 Rules can match `labels_any`, `labels_all`, `has_parent`, `has_children`,
 `provider`, `team`, `repo`, `project`, `kind` and `state`. With no rule
 matching, `default_policy` applies (the built-in `default`: both optional,
-nothing required). The built-in `none` needs nothing.
+nothing required). The built-in `none` needs nothing. Neither built-in can be
+redefined; define your own policy and set `default_policy` to it.
 
 ```sh
 earsie status ENG-100 --tree   # each ticket's policy, why, and what is missing
@@ -170,7 +177,7 @@ earsie trace ENG-123.1 --reviewed
 ```sh
 earsie fetch ENG-123                 # Linear
 earsie fetch acme/billing#7          # GitHub, stored as BGH-7
-earsie fetch ENG-100 --children      # a parent and its sub-tickets
+earsie fetch ENG-100 --children      # a parent and its sub-tickets (up to 500)
 earsie projects linear               # teams and projects; 'github' lists repos
 earsie ticket create linear --team ENG --title "..." --parent ENG-100 --yes
 earsie ticket create github --repo acme/billing --title "..." --yes
@@ -223,7 +230,10 @@ under "Requirements (EARS)", and its approved scenarios under "Acceptance
 criteria (Gherkin)" unless the ticket's policy says `gherkin = "none"`. Only
 these sections change; the rest of the description is kept as it is in the
 tracker, and the sections are left out of the content hash, so publishing does
-not flag anything as changed.
+not flag anything as changed. A section holds only what earsie writes there:
+its heading, the numbered list, the fenced scenarios. Anything else, such as a
+note someone adds below it, belongs to the description: it counts as a change
+to review, and the next publish keeps it, above the sections.
 
 It refuses when nothing is approved, when the ticket changed after a
 requirement was written (review it first), or when the policy is not met

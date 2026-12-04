@@ -15,6 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..core.model import SHORT_HASH, TICKET_KEY_RE, Ticket
+from ..core.sections import content_hash
 from .config import Config
 
 LOCAL_DIR = Path(".earsie") / "tickets"
@@ -118,7 +119,21 @@ def normalize(raw: dict, provider: str = "linear") -> Ticket:
 def _read(path: Path) -> Ticket | None:
     if not path.is_file():
         return None
-    return Ticket.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("expected a JSON object")
+        ticket = Ticket.from_dict(data)
+        for name in ("identifier", "title", "description", "hash"):
+            if not isinstance(getattr(ticket, name), str):
+                raise ValueError(f"'{name}' must be text")
+    except (ValueError, TypeError) as e:  # bad JSON, bad UTF-8, or missing fields
+        raise TicketError(f"{path} cannot be read ({e}); fix or remove it") from e
+    if ticket.provider == "local":
+        # A local ticket is the original and may be edited by hand or by a merge:
+        # its hash is what its text says now, not what the file recorded.
+        ticket.hash = content_hash(ticket.title, ticket.description)
+    return ticket
 
 
 def _write(path: Path, ticket: Ticket) -> None:

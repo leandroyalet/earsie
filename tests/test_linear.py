@@ -56,7 +56,7 @@ def test_create_with_parent_and_labels(linear):
 
 def test_create_needs_a_team_and_known_labels(linear):
     r = run("ticket", "create", "linear", "--title", "X", "--yes")
-    assert r.exit_code == 3 and "needs a team" in r.output
+    assert r.exit_code == 2 and "needs a team" in r.output
     r = run(
         "ticket", "create", "linear", "--title", "X", "--team", "ENG", "--label", "ops", "--yes"
     )
@@ -72,7 +72,7 @@ def test_link_respects_an_existing_parent(linear):
     linear.add("ENG-3", parent="ENG-1")
     assert "Would make ENG-3" in run("ticket", "link", "ENG-3", "--parent", "ENG-2").output
     r = run("ticket", "link", "ENG-3", "--parent", "ENG-2", "--yes")
-    assert r.exit_code == 3 and "already has the parent ENG-1" in r.output
+    assert r.exit_code == 1 and "already has the parent ENG-1" in r.output
     r = run("ticket", "link", "ENG-3", "--parent", "ENG-2", "--replace", "--yes")
     assert r.exit_code == 0, r.output
     assert linear.issues["ENG-3"]["parent"] == {"identifier": "ENG-2"}
@@ -135,7 +135,7 @@ def test_publish_stops_if_the_ticket_changes_meanwhile(linear):
 
     linear.after_get = someone_edits
     r = run("publish", "ENG-12", "--yes")
-    assert r.exit_code == 3 and "changed while publishing" in r.output
+    assert r.exit_code == 1 and "changed while publishing" in r.output
     assert linear.mutations() == []
 
 

@@ -6,8 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from ..core.gherkin import DRAFT_TAG, GHERKIN_WARNINGS
-from ..core.model import ERROR, OFF, WARNING, Finding
+from ..core.gherkin import GHERKIN_WARNINGS, FeatureFile, Scenario
+from ..core.model import ERROR, OFF, REQUIREMENT_ID_RE, WARNING, Finding
 from ..storage import features
 from ..storage import requirements as store
 from ..storage.config import Config
@@ -44,6 +44,27 @@ def _configured(cfg: Config, findings: list[Finding]) -> list[Finding]:
     return out
 
 
+def requirement_tags(cfg: Config, sc: Scenario) -> list[str]:
+    """The scenario's tags that name requirements: derived IDs (@ENG-12.1) and
+    IDs with a component prefix (@PLAT-001). Other tags shaped like a key, such
+    as a ticket (@ENG-12 or @JIRA-42), are ordinary tags."""
+    out = []
+    for req_id in sc.requirement_ids:
+        m = REQUIREMENT_ID_RE.match(req_id)
+        if m and (m.group(3) is not None or m.group(1) in cfg.prefixes):
+            out.append(req_id)
+    return out
+
+
+def _sound(ff: FeatureFile, sc: Scenario) -> bool:
+    """Approved and free of structural errors, so it can count as acceptance criteria."""
+    return (
+        not sc.draft
+        and not any(f.severity == ERROR for f in sc.findings)
+        and not any(f.severity == ERROR for _, f in ff.problems)
+    )
+
+
 def check(
     cfg: Config,
     entries: list[store.Entry],
@@ -57,7 +78,7 @@ def check(
         problems += [store.FileProblem(path, line, f) for line, f in ff.problems]
         for sc in ff.scenarios:
             found = list(sc.findings)
-            ids = sc.requirement_ids
+            ids = requirement_tags(cfg, sc)
             if not ids:
                 found.append(
                     Finding(
@@ -97,16 +118,16 @@ def check(
 
 
 def covered(cfg: Config) -> set[str]:
-    """Requirement IDs covered by at least one approved (non-draft) scenario."""
-    return {i for _, ff in features.load_all(cfg) for sc in ff.scenarios if not sc.draft
-            for i in sc.requirement_ids}  # fmt: skip
+    """Requirement IDs covered by at least one approved scenario with no errors."""
+    return {i for _, ff in features.load_all(cfg) for sc in ff.scenarios if _sound(ff, sc)
+            for i in requirement_tags(cfg, sc)}  # fmt: skip
 
 
 def by_requirement(cfg: Config) -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for path, ff in features.load_all(cfg):
         for sc in ff.scenarios:
-            for req_id in sc.requirement_ids:
+            for req_id in requirement_tags(cfg, sc):
                 out.setdefault(req_id, []).append(
                     {
                         "name": sc.name,
@@ -126,7 +147,9 @@ def published(cfg: Config, requirement_ids: set[str]) -> list[str]:
     blocks = []
     for _, ff in features.load_all(cfg):
         chosen = [
-            sc for sc in ff.scenarios if not sc.draft and set(sc.requirement_ids) & requirement_ids
+            sc
+            for sc in ff.scenarios
+            if _sound(ff, sc) and set(requirement_tags(cfg, sc)) & requirement_ids
         ]
         if not chosen:
             continue
@@ -176,12 +199,8 @@ def approve(cfg: Config, path: Path, names: list[str] | None = None) -> Approval
         lines.update(sc.tag_lines)
         out.approved.append(sc.name)
     if not wanted and not refused:
-        # The whole file is approved: also @draft on Feature and Rule lines.
-        own = {n for sc in ff.scenarios for n in sc.tag_lines}
-        text = path.read_text(encoding="utf-8").split("\n")
-        lines.update(
-            i for i, line in enumerate(text, 1) if i not in own and DRAFT_TAG in line.split()
-        )
+        # The whole file is approved: also @draft on Feature and Rule tag lines.
+        lines.update(ff.header_tag_lines)
     features.remove_draft_tags(path, lines)
 
     still = {sc.name for sc in features.load(path).scenarios if sc.draft}
