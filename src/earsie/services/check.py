@@ -38,12 +38,14 @@ class Report:
     problems: list[store.FileProblem] = field(default_factory=list)
     root: Path | None = None
     tickets: list[TicketResult] = field(default_factory=list)
+    scenarios: list = field(default_factory=list)  # services.scenarios.ScenarioResult
 
     def _all(self) -> list[Finding]:
         return (
             [f for r in self.results for f in r.findings]
             + [p.finding for p in self.problems]
             + [f for t in self.tickets for f in t.findings]
+            + [f for s in self.scenarios for f in s.findings]
         )
 
     @property
@@ -77,6 +79,7 @@ class Report:
                 {"file": _rel(p.file, self.root), "line": p.line, **p.finding.to_dict()}
                 for p in self.problems
             ],
+            "scenarios": [s.to_dict() for s in self.scenarios],
             "tickets": [
                 {
                     "id": t.id,
@@ -206,6 +209,10 @@ def check_repo(cfg: Config, paths: Iterable[Path] = ()) -> Report:
                 findings=findings,
             )
         )
+    from . import scenarios
+
+    report.scenarios, feature_problems = scenarios.check(cfg, entries, wanted)
+    report.problems += feature_problems
     if not selected:
         report.tickets = ticket_results(cfg, entries)
     return report

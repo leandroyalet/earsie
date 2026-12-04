@@ -16,11 +16,11 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.model import ERROR, Finding
+from ..core.model import ERROR, REQUIREMENT_ID_RE, Finding
 from .config import Config
 
 STATUSES = ("draft", "approved", "deprecated")
-ID_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)(?:\.(\d+))?$")
+ID_RE = REQUIREMENT_ID_RE
 SOURCE_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d+)\s*@\s*([0-9a-f]{7,64})$")
 FEATURE_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")

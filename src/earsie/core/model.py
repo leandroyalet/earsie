@@ -11,6 +11,8 @@ WARNING = "warning"
 OFF = "off"
 
 TICKET_KEY_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)$")
+# PLAT-001 (component prefix) or ENG-123.1 (derived from a ticket)
+REQUIREMENT_ID_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)(?:\.(\d+))?$")
 SHORT_HASH = 7
 
 

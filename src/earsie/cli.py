@@ -139,6 +139,11 @@ def _print_report(report: Report) -> None:
             typer.echo(f"ticket {t.id}  [{t.policy}]  {t.title}")
             for f in t.findings:
                 typer.echo(_finding_line(f))
+    for s in report.scenarios:
+        if s.findings:
+            typer.echo(f"{s.file}:{s.line}  Scenario: {s.name}")
+            for f in s.findings:
+                typer.echo(_finding_line(f))
     for r in report.results:
         if not r.findings:
             continue
@@ -147,8 +152,9 @@ def _print_report(report: Report) -> None:
         for f in r.findings:
             typer.echo(_finding_line(f))
     n = len(report.results)
+    scenarios = f", {len(report.scenarios)} scenarios" if report.scenarios else ""
     typer.echo(
-        f"{n} requirement{'s' if n != 1 else ''} checked: "
+        f"{n} requirement{'s' if n != 1 else ''}{scenarios} checked: "
         f"{report.errors} error{'s' if report.errors != 1 else ''}, "
         f"{report.warnings} warning{'s' if report.warnings != 1 else ''}"
     )
@@ -458,6 +464,9 @@ def trace(
             f"{_STATE_TEXT[row['source_state']]}"
         )
         typer.echo(f"  {row['text']}")
+        for sc in row.get("scenarios", []):
+            draft = "  (draft)" if sc["draft"] else ""
+            typer.echo(f"  scenario  {sc['name']}  {sc['file']}:{sc['line']}{draft}")
         if row["diff"]:
             typer.echo(_indent(row["diff"], 4))
         elif row["source_state"] == tickets.CHANGED:
@@ -521,9 +530,43 @@ def _set_status(ids: list[str], status: str) -> None:
 
 
 @app.command()
-def approve(ids: Annotated[list[str], typer.Argument(metavar="ID...")]) -> None:
-    """Mark requirements as approved. Refused for a requirement that has errors."""
-    _set_status(ids, "approved")
+def approve(
+    ids: Annotated[list[str], typer.Argument(metavar="ID_OR_FEATURE_FILE...")],
+    scenario: Annotated[
+        list[str] | None,
+        typer.Option(help="With a .feature file: only this scenario. Repeat for several."),
+    ] = None,
+) -> None:
+    """Approve requirements, or the draft scenarios of a .feature file.
+
+    Refused for anything that has errors. Approving a scenario removes its
+    @draft tag.
+    """
+    feature_files = [i for i in ids if i.endswith(".feature")]
+    req_ids = [i for i in ids if not i.endswith(".feature")]
+    if scenario and not feature_files:
+        raise _fail("--scenario needs a .feature file")
+    failed = False
+    if feature_files:
+        from .services import scenarios
+
+        cfg = _load()
+        for path in feature_files:
+            result = scenarios.approve(cfg, Path(path), scenario)
+            for name in result.approved:
+                typer.echo(f"{path}: '{name}' draft -> approved")
+            for problem in result.problems:
+                typer.echo(f"{path}: {problem}", err=True)
+            if not result.approved and not result.problems:
+                typer.echo(f"{path}: no draft scenarios")
+            failed = failed or bool(result.problems)
+    if req_ids:
+        try:
+            _set_status(req_ids, "approved")
+        except typer.Exit:
+            failed = True
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.command()

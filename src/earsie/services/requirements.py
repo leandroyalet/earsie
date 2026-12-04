@@ -71,7 +71,11 @@ def trace(cfg: Config, ident: str, reviewed: bool = False) -> Trace:
             if e.source and tickets.drift(cfg, *e.source) == tickets.CHANGED:
                 store.set_meta(e, "source", f"{ticket.identifier} @ {ticket.short_hash}")
                 marked.append(e.id)
-    return Trace(key, ticket, [link(cfg, e) for e in selected], marked)
+    from .scenarios import by_requirement
+
+    scenarios = by_requirement(cfg)
+    links = [link(cfg, e) | {"scenarios": scenarios.get(e.id, [])} for e in selected]
+    return Trace(key, ticket, links, marked)
 
 
 VIEWS = ("component", "feature", "pattern", "status", "source")
@@ -159,5 +163,20 @@ def export(cfg: Config, key: str) -> Export:
     approved = sorted((e for e in derived if e.meta.get("status") == "approved"), key=_suffix)
     drafts = sum(e.meta.get("status") == "draft" for e in derived)
     parts = [sections.render_requirements([e.text for e in approved])] if approved else []
+    ticket = tickets.load(cfg, key)
+    if approved and _gherkin_wanted(cfg, ticket):
+        from .scenarios import published
+
+        blocks = published(cfg, {e.id for e in approved})
+        if blocks:
+            parts.append(sections.render_scenarios(blocks))
     stale = [e.id for e in approved if tickets.drift(cfg, *e.source) == tickets.CHANGED]
-    return Export(key, approved, drafts, stale, parts, tickets.load(cfg, key))
+    return Export(key, approved, drafts, stale, parts, ticket)
+
+
+def _gherkin_wanted(cfg: Config, ticket: Ticket | None) -> bool:
+    if ticket is None:
+        return True
+    from .tickets import policy_for
+
+    return policy_for(cfg, ticket)[0].gherkin != "none"

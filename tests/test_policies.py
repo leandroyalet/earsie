@@ -40,9 +40,12 @@ policy = "story"
 
 
 def with_policies(repo):
+    """Top-level keys first, then the tables, so no existing key moves into a table."""
     path = repo / "earsie.toml"
     toml = path.read_text()
-    path.write_text(POLICIES.lstrip() + "\n" + toml)
+    top, tables = POLICIES.lstrip().split("\n", 1)
+    head, rest = toml.split("\n[", 1)
+    path.write_text(f"{top}\n{head}\n{tables}\n[{rest}")
 
 
 def ticket(**kw):
