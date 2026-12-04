@@ -98,6 +98,7 @@ def test_local_tickets_tree_and_status(repo):
     assert "  LOC-2  Manager approval  [incomplete]" in out
     assert 'story  (policy rule 2 (labels_any = ["Acceptance"]))' in out
     assert "policy-ears-missing" in out and "policy-gherkin-missing" in out
+    assert "Gherkin   required no approved requirements to cover" in out
     assert "  LOC-3  Refund log  [incomplete]" in out and "spec  (policy rule 3" in out
 
     data = json.loads(run("status", "LOC-4", "--json").output)["tickets"][0]
@@ -109,7 +110,9 @@ def test_local_tickets_tree_and_status(repo):
             "--response", "log each refund")  # fmt: skip
     assert r.exit_code == 0 and "LOC-3.1" in r.output, r.output
     run("approve", "LOC-3.1")
-    assert "LOC-3  Refund log  [complete]" in run("status", "LOC-3").output
+    out = run("status", "LOC-3").output
+    assert "LOC-3  Refund log  [complete]" in out
+    assert "Gherkin   optional 0 of 1 approved requirement covered" in out
 
     # check reports the policy findings of every stored ticket
     data = json.loads(run("check", "--json").output)

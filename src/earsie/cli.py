@@ -856,7 +856,11 @@ def status(
         typer.echo(
             f"{pad}  EARS      {_need(c.policy.ears, f'{len(c.approved)} approved{drafts}')}"
         )
-        covered = f"{len(c.covered)} of {len(c.approved)} approved covered"
+        if not c.approved:
+            covered = "no approved requirements to cover"
+        else:
+            n = len(c.approved)
+            covered = f"{len(c.covered)} of {n} approved requirement{'s' if n != 1 else ''} covered"
         typer.echo(f"{pad}  Gherkin   {_need(c.policy.gherkin, covered)}")
         for f in c.findings:
             typer.echo(f"{pad}  {f.severity}  {f.rule}  {f.message}")
