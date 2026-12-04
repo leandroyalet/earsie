@@ -17,6 +17,7 @@ from .base import (
     PARENTS,
     UPDATE_DESCRIPTION,
     AuthError,
+    Conflict,
     NotFound,
     ProviderError,
     RateLimited,
@@ -108,3 +109,106 @@ class Linear:
 
     def get(self, key: str) -> Ticket:
         return normalize(self._issue(key), "linear")
+
+    def list_projects(self) -> list[dict]:
+        out = []
+        for kind, query, fields in (
+            ("team", "teams", "id key name"),
+            ("project", "projects", "id name"),
+        ):
+            cursor = None
+            while True:
+                data = self._call(
+                    f"query($after: String) {{ {query}(first: 100, after: $after) "
+                    f"{{ nodes {{ {fields} }} pageInfo {{ hasNextPage endCursor }} }} }}",
+                    {"after": cursor},
+                )[query]
+                out += [
+                    {"kind": kind, "key": n.get("key"), "name": n["name"], "id": n["id"]}
+                    for n in data["nodes"]
+                ]
+                if not data["pageInfo"]["hasNextPage"]:
+                    break
+                cursor = data["pageInfo"]["endCursor"]
+        return out
+
+    def _team_id(self, team: str) -> str:
+        data = self._call(
+            "query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }",
+            {"key": team},
+        )
+        nodes = data["teams"]["nodes"]
+        if not nodes:
+            raise NotFound(f"no Linear team with the key {team}")
+        return nodes[0]["id"]
+
+    def _label_ids(self, team: str, names: list[str]) -> list[str]:
+        data = self._call(
+            "query($names: [String!]) { issueLabels(first: 250, filter: { name: { in: $names } }) "
+            "{ nodes { id name team { key } } } }",
+            {"names": names},
+        )
+        found: dict[str, str] = {}
+        for n in data["issueLabels"]["nodes"]:
+            owner = (n.get("team") or {}).get("key")
+            if owner in (None, team):
+                found.setdefault(n["name"].lower(), n["id"])
+        missing = [name for name in names if name.lower() not in found]
+        if missing:
+            raise NotFound(f"Linear has no label {', '.join(missing)} for team {team}")
+        return [found[name.lower()] for name in names]
+
+    def create(
+        self,
+        scope: str | None,
+        title: str,
+        description: str,
+        parent: str | None = None,
+        labels: list[str] | None = None,
+    ) -> Ticket:
+        if not scope:
+            raise ProviderError("Linear needs a team: pass --team, e.g. --team ENG")
+        issue_input: dict = {
+            "teamId": self._team_id(scope),
+            "title": title,
+            "description": description,
+        }
+        if parent:
+            issue_input["parentId"] = self._issue(parent)["id"]
+        if labels:
+            issue_input["labelIds"] = self._label_ids(scope, labels)
+        data = self._call(
+            "mutation($input: IssueCreateInput!) { issueCreate(input: $input) "
+            f"{{ success issue {{ {ISSUE_FIELDS} }} }} }}",
+            {"input": issue_input},
+            read=False,
+        )["issueCreate"]
+        if not data.get("success") or not isinstance(data.get("issue"), dict):
+            raise ProviderError("Linear did not create the issue")
+        return normalize(data["issue"], "linear")
+
+    def _update(self, uuid: str, changes: dict) -> Ticket:
+        data = self._call(
+            "mutation($id: String!, $input: IssueUpdateInput!) "
+            "{ issueUpdate(id: $id, input: $input) "
+            f"{{ success issue {{ {ISSUE_FIELDS} }} }} }}",
+            {"id": uuid, "input": changes},
+            read=False,
+        )["issueUpdate"]
+        if not data.get("success") or not isinstance(data.get("issue"), dict):
+            raise ProviderError("Linear did not update the issue")
+        return normalize(data["issue"], "linear")
+
+    def set_parent(self, key: str, parent: str, replace: bool = False) -> None:
+        if key == parent:
+            raise ProviderError(f"{key} cannot be its own parent")
+        child = self._issue(key)
+        current = (child.get("parent") or {}).get("identifier")
+        if current == parent:
+            return
+        if current and not replace:
+            raise Conflict(f"{key} already has the parent {current}; use --replace")
+        self._update(child["id"], {"parentId": self._issue(parent)["id"]})
+
+    def update_description(self, key: str, description: str) -> Ticket:
+        return self._update(self._issue(key)["id"], {"description": description})

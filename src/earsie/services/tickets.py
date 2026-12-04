@@ -165,6 +165,17 @@ def create(
     if not title.strip():
         raise tickets.TicketError("a ticket needs a title")
     parent = resolve_key(cfg, parent) if parent else None
+    if provider_name == "linear" and not scope:
+        if parent:
+            scope = parent.split("-", 1)[0]
+        elif len(cfg.linear_teams) == 1:
+            scope = cfg.linear_teams[0]
+    if provider_name == "github" and not scope and parent:
+        scope = cfg.github_repos.get(parent.split("-", 1)[0])
+    if provider_name == "github" and scope and cfg.github_key(scope) is None:
+        raise tickets.TicketError(
+            f"repo '{scope}' has no key in earsie.toml; add it under [[providers.github.repos]]"
+        )
     adapter = providers.get(cfg, provider_name)
     ticket = adapter.create(scope, title.strip(), description, parent=parent, labels=labels)
     if provider_name != "local":

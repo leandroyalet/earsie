@@ -681,6 +681,68 @@ def export(
         typer.echo(full if description else ex.section, nl=False)
 
 
+# ---------------------------------------------------------------- publish
+
+
+@app.command()
+def publish(
+    ref: Annotated[str, typer.Argument(metavar="TICKET", help="ENG-123, BGH-7 or LOC-3.")],
+    yes: Annotated[bool, typer.Option("--yes", help="Write the change to the ticket.")] = False,
+    allow_incomplete: Annotated[
+        bool, typer.Option("--allow-incomplete", help="Publish even if the policy is not met.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Write the approved requirements (and scenarios) into the ticket's description.
+
+    Fetches the ticket, refuses if anything needs review, and shows the change.
+    Only with --yes is it written, and only the managed sections change; the
+    rest of the description stays as it is in the tracker.
+    """
+    from .services import publish as pub
+
+    cfg = _load()
+    try:
+        p = pub.plan(cfg, ref, allow_incomplete=allow_incomplete)
+        written, warnings = None, []
+        if yes and not p.blocked and not p.unchanged:
+            written, warnings = pub.apply(cfg, p)
+    except tickets.TicketError as e:
+        raise _fail(str(e)) from e
+    except ProviderError as e:
+        raise _provider_fail(e) from e
+
+    if as_json:
+        out = {
+            "ticket": p.key,
+            "provider": p.provider,
+            "requirements": p.requirements,
+            "scenarios": p.scenarios,
+            "blocked": p.blocked,
+            "unchanged": p.unchanged,
+            "diff": p.diff,
+            "written": written is not None,
+            "warnings": warnings,
+        }
+        typer.echo(json.dumps(out, indent=2))
+        raise typer.Exit(1 if p.blocked else 0)
+
+    for reason in p.blocked:
+        typer.echo(f"blocked: {reason}", err=True)
+    if p.blocked:
+        raise typer.Exit(1)
+    if p.unchanged:
+        typer.echo(f"{p.key} already shows these requirements; nothing to write.")
+        return
+    typer.echo(p.diff)
+    if written is None:
+        typer.echo(f"Nothing written. Run 'earsie publish {p.key} --yes' to update {p.provider}.")
+        return
+    typer.echo(f"Updated {p.key} in {p.provider}.")
+    for w in warnings:
+        typer.echo(f"warning: {w}", err=True)
+
+
 # ---------------------------------------------------------------- status
 
 

@@ -18,14 +18,15 @@ _HEADING = re.compile(r"^#{1,6}[ \t]+(.*?)[ \t]*$")
 _FENCE = re.compile(r"^(`{3,}|~{3,})")
 
 
-def strip_sections(description: str) -> str:
-    """The description without the managed sections.
+def _split(description: str) -> tuple[list[list[str]], list[str]]:
+    """(segments outside the managed sections, lines of the managed sections).
 
     A managed section runs from its heading to the next heading or the end.
     Headings inside fenced code blocks are not headings.
     """
     lines = description.replace("\r\n", "\n").split("\n")
     segments: list[list[str]] = [[]]
+    managed: list[str] = []
     skipping, fence = False, None
     for line in lines:
         stripped = line.strip()
@@ -38,10 +39,21 @@ def strip_sections(description: str) -> str:
             if h.group(1) in MANAGED:
                 skipping = True
                 segments.append([])
+                managed.append(line)
                 continue
             skipping = False
-        if not skipping:
-            segments[-1].append(line)
+        (managed if skipping else segments[-1]).append(line)
+    return segments, managed
+
+
+def managed_text(description: str) -> str:
+    """Only the managed sections of a description."""
+    return "\n".join(_split(description)[1])
+
+
+def strip_sections(description: str) -> str:
+    """The description without the managed sections."""
+    segments, _ = _split(description)
     if len(segments) == 1:
         return description.replace("\r\n", "\n")
     texts = ["\n".join(s) for s in segments]
