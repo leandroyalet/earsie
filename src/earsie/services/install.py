@@ -1,0 +1,102 @@
+"""Putting the Claude Code skill in place, idempotently.
+
+The skill goes to ~/.claude/skills/earsie/ (every project) or to a project's
+.claude/skills/earsie/. A stamp file beside it records which earsie version
+wrote it and the hash of what was written, so a later install can tell an
+outdated copy (replace it) from one the user edited (leave it alone).
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+
+from .. import __version__
+
+SKILL_DIR = Path(".claude") / "skills" / "earsie"
+STAMP = ".earsie-install.json"
+
+INSTALLED, UPDATED, UNCHANGED, REFUSED = "installed", "updated", "unchanged", "refused"
+
+
+def packaged_skill() -> str:
+    return (resources.files("earsie") / "skill" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def user_dir() -> Path:
+    return Path.home() / SKILL_DIR
+
+
+def project_dir(root: Path) -> Path:
+    return root / SKILL_DIR
+
+
+@dataclass
+class Result:
+    path: Path
+    action: str
+    detail: str = ""
+
+
+def _stamp(folder: Path) -> dict:
+    try:
+        return json.loads((folder / STAMP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(folder: Path, text: str) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    stamp = {"version": __version__, "sha256": _sha(text)}
+    (folder / STAMP).write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
+
+
+def state(folder: Path) -> tuple[str, str]:
+    """("missing" | "current" | "outdated" | "edited", detail) for an installed skill."""
+    skill = folder / "SKILL.md"
+    if not skill.is_file():
+        return "missing", ""
+    current = skill.read_text(encoding="utf-8")
+    if current == packaged_skill():
+        return "current", __version__
+    stamp = _stamp(folder)
+    if stamp.get("sha256") == _sha(current):
+        return "outdated", f"from earsie {stamp.get('version', '?')}"
+    return "edited", "changed since earsie wrote it" if stamp else "not written by earsie install"
+
+
+def install(folder: Path, force: bool = False) -> Result:
+    new = packaged_skill()
+    skill = folder / "SKILL.md"
+    status, detail = state(folder)
+    if status == "missing":
+        _write(folder, new)
+        return Result(skill, INSTALLED, __version__)
+    if status == "current":
+        if _stamp(folder).get("sha256") != _sha(new):
+            _write(folder, new)
+        return Result(skill, UNCHANGED, __version__)
+    if status == "outdated" or force:
+        _write(folder, new)
+        return Result(skill, UPDATED, f"{detail or 'replaced'} -> {__version__}")
+    current = skill.read_text(encoding="utf-8")
+    changed = sum(
+        1
+        for line in difflib.unified_diff(current.splitlines(), new.splitlines(), lineterm="")
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    )
+    return Result(
+        skill,
+        REFUSED,
+        f"{detail}; {changed} lines differ from earsie {__version__}. "
+        "Keep your copy, or run again with --force to replace it",
+    )

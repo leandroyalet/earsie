@@ -29,6 +29,9 @@ class Local:
             raise NotFound(f"{key}: no local ticket with this key")
         return ticket
 
+    def check_access(self) -> None:
+        return None
+
     def list_projects(self) -> list[dict]:
         return [{"key": self.cfg.local_key, "name": "local tickets", "id": None}]
 

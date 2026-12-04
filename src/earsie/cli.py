@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import re
 import sys
-from importlib import resources
 from pathlib import Path
 from typing import Annotated
 
@@ -57,16 +56,11 @@ def _parse_component(spec: str) -> config.Component:
     return config.Component(folder, prefix, (" ".join(subject.split()),))
 
 
-SKILL_PATH = Path(".claude") / "skills" / "earsie" / "SKILL.md"
-
-
 def _install_skill(root: Path) -> Path:
     """Copy the Claude Code skill shipped with earsie into a requirements repo."""
-    target = root / SKILL_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    source = resources.files("earsie") / "skill" / "SKILL.md"
-    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
-    return target
+    from .services import install as inst
+
+    return inst.install(inst.project_dir(root), force=True).path
 
 
 @app.command()
@@ -83,10 +77,16 @@ def init(
     ] = None,
     update_skill: Annotated[
         bool,
-        typer.Option(help="In an existing repo, only refresh the Claude Code skill."),
+        typer.Option(help="In an existing repo, only refresh its copy of the Claude Code skill."),
+    ] = False,
+    skill: Annotated[
+        bool,
+        typer.Option(
+            "--skill", help="Also put the Claude Code skill in this repo (see 'earsie install')."
+        ),
     ] = False,
 ) -> None:
-    """Create earsie.toml, the requirements/ layout and the Claude Code skill."""
+    """Create earsie.toml and the requirements/ layout."""
     root = path.resolve()
     target = root / config.CONFIG_NAME
     if update_skill:
@@ -115,11 +115,63 @@ def init(
     for c in components:
         (root / config.REQUIREMENTS_DIR / c.folder).mkdir(parents=True, exist_ok=True)
     typer.echo(f"Created {target}")
-    typer.echo(f"Created {_install_skill(root).relative_to(root)}  (Claude Code skill)")
+    if skill:
+        typer.echo(f"Created {_install_skill(root).relative_to(root)}  (Claude Code skill)")
     for c in components:
         typer.echo(
             f"Created {config.REQUIREMENTS_DIR}/{c.folder}/  ({c.prefix}, '{c.subjects[0]}')"
         )
+    if not skill:
+        typer.echo("Run 'earsie install' once to make the Claude Code skill available.")
+
+
+# ---------------------------------------------------------------- install / doctor
+
+
+@app.command()
+def install(
+    project: Annotated[
+        Path | None,
+        typer.Option(help="Install into this project's .claude/skills/ instead of your user's."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Replace a skill file you have edited.")
+    ] = False,
+) -> None:
+    """Install or update the Claude Code skill. Safe to run again at any time."""
+    from .services import install as inst
+
+    folder = inst.project_dir(project.resolve()) if project else inst.user_dir()
+    r = inst.install(folder, force=force)
+    text = {
+        inst.INSTALLED: f"Installed the earsie skill {r.detail} at {r.path}",
+        inst.UPDATED: f"Updated the earsie skill at {r.path} ({r.detail})",
+        inst.UNCHANGED: f"The earsie skill at {r.path} is up to date ({r.detail})",
+        inst.REFUSED: f"Left {r.path} as it is: {r.detail}",
+    }[r.action]
+    typer.echo(text, err=r.action == inst.REFUSED)
+    if r.action == inst.REFUSED:
+        raise typer.Exit(1)
+
+
+@app.command()
+def doctor(
+    online: Annotated[
+        bool, typer.Option("--online", help="Also check the credentials with each tracker.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Check the installation, the requirements repo and the tracker credentials."""
+    from .services import doctor as doc
+
+    checks = doc.run(online=online)
+    if as_json:
+        typer.echo(json.dumps([c.__dict__ for c in checks], indent=2))
+    else:
+        width = max(len(c.name) for c in checks)
+        for c in checks:
+            typer.echo(f"{c.status:<4}  {c.name:<{width}}  {c.detail}")
+    raise typer.Exit(1 if any(c.status == doc.FAIL for c in checks) else 0)
 
 
 # ---------------------------------------------------------------- check

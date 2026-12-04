@@ -123,8 +123,10 @@ def test_outside_a_repo(tmp_path, monkeypatch):
     assert r.exit_code == 2 and "earsie init" in r.output
 
 
-def test_init_installs_the_skill_and_can_refresh_it(repo):
+def test_init_installs_the_skill_only_when_asked_and_can_refresh_it(repo):
     skill = repo / ".claude" / "skills" / "earsie" / "SKILL.md"
+    assert not skill.exists()
+    assert run("init", "--update-skill").exit_code == 0
     text = skill.read_text()
     assert text.startswith("---\nname: earsie\n")
     skill.write_text("stale")
@@ -243,3 +245,9 @@ def test_format_version(repo):
     assert r.exit_code == 2 and "newer earsie" in r.output
     (repo / "earsie.toml").write_text(toml.replace("format = 1\n", ""))
     assert run("check").exit_code == 0  # files from before the format key still load
+
+
+def test_init_with_skill(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    r = run("init", "--name", "x", "--sources-dir", "s", "--component", "a:A:the a", "--skill")
+    assert r.exit_code == 0 and (tmp_path / ".claude" / "skills" / "earsie" / "SKILL.md").exists()

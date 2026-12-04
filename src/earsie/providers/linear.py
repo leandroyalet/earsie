@@ -110,6 +110,9 @@ class Linear:
     def get(self, key: str) -> Ticket:
         return normalize(self._issue(key), "linear")
 
+    def check_access(self) -> None:
+        self._call("query { viewer { id } }", {})
+
     def list_projects(self) -> list[dict]:
         out = []
         for kind, query, fields in (

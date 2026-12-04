@@ -205,6 +205,9 @@ class GitHub:
     def get(self, key: str) -> Ticket:
         return self._ticket(self._issue(key))
 
+    def check_access(self) -> None:
+        self._rest("GET", "/user")
+
     def list_projects(self) -> list[dict]:
         out, page = [], 1
         while True:

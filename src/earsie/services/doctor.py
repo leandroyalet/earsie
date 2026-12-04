@@ -1,0 +1,118 @@
+"""What `earsie doctor` checks. Nothing here changes a file or a tracker."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import __version__, providers
+from ..providers.base import ProviderError
+from ..storage import config, tickets
+from . import install
+
+OK, WARN, FAIL = "ok", "warn", "fail"
+
+
+@dataclass
+class Check:
+    status: str
+    name: str
+    detail: str
+
+
+def _writable(path: Path) -> bool:
+    probe = path
+    while not probe.exists():
+        probe = probe.parent
+    return os.access(probe, os.W_OK)
+
+
+def run(start: Path | None = None, online: bool = False) -> list[Check]:
+    out: list[Check] = []
+    add = lambda status, name, detail="": out.append(Check(status, name, detail))  # noqa: E731
+
+    v = sys.version_info
+    add(OK if v >= (3, 11) else FAIL, "python", f"{v.major}.{v.minor}.{v.micro}")
+    add(OK, "earsie", __version__)
+
+    skill_state, detail = install.state(install.user_dir())
+    messages = {
+        "current": (OK, f"{install.user_dir()} ({detail})"),
+        "missing": (WARN, "not installed for your user; run 'earsie install'"),
+        "outdated": (WARN, f"outdated ({detail}); run 'earsie install'"),
+        "edited": (WARN, f"{detail}; 'earsie install --force' replaces it"),
+    }
+    add(*messages[skill_state][:1], "skill", messages[skill_state][1])
+
+    try:
+        root = config.find_root(start)
+    except config.ConfigError:
+        add(WARN, "repo", "not inside a requirements repo (no earsie.toml here or above)")
+        return out
+    try:
+        cfg = config.load(root)
+    except config.ConfigError as e:
+        add(FAIL, "earsie.toml", str(e))
+        return out
+    add(OK, "earsie.toml", f"{root / config.CONFIG_NAME} (format {config.FORMAT})")
+
+    project_state, detail = install.state(install.project_dir(root))
+    if project_state == "outdated":
+        add(WARN, "project skill", f"outdated ({detail}); run 'earsie init --update-skill'")
+    elif project_state == "edited":
+        add(WARN, "project skill", f"{detail}; it is used instead of your user-level skill")
+    elif project_state == "current":
+        add(OK, "project skill", str(install.project_dir(root)))
+
+    add(
+        OK if _writable(cfg.sources_dir) else FAIL,
+        "sources_dir",
+        str(cfg.sources_dir) + ("" if _writable(cfg.sources_dir) else " is not writable"),
+    )
+    counters = root / ".earsie" / "ids.json"
+    if counters.exists():
+        try:
+            json.loads(counters.read_text())
+            add(OK, "id counters", str(counters))
+        except ValueError:
+            add(FAIL, "id counters", f"{counters} is not valid JSON; IDs could be reused")
+
+    from .check import check_repo
+
+    report = check_repo(cfg)
+    add(
+        WARN if report.errors else OK,
+        "requirements",
+        f"{len(report.results)} requirements, {len(report.scenarios)} scenarios: "
+        f"{report.errors} errors, {report.warnings} warnings",
+    )
+
+    stored = {t.provider for t in tickets.load_all(cfg)}
+    uses_linear = bool(cfg.linear_teams) or "linear" in stored
+    uses_github = bool(cfg.github_repos) or "github" in stored
+    if uses_linear or os.environ.get("LINEAR_API_KEY"):
+        has_key = bool(os.environ.get("LINEAR_API_KEY", "").strip())
+        add(OK if has_key else WARN, "linear", "LINEAR_API_KEY is set" if has_key
+            else "LINEAR_API_KEY is not set; fetch and publish cannot reach Linear")  # fmt: skip
+    if uses_github:
+        if any(os.environ.get(v, "").strip() for v in ("GITHUB_TOKEN", "GH_TOKEN")):
+            add(OK, "github", "token set in the environment")
+        elif shutil.which("gh"):
+            add(OK, "github", "the GitHub CLI will provide the token")
+        else:
+            add(WARN, "github", "no GITHUB_TOKEN, GH_TOKEN or 'gh'; GitHub cannot be reached")
+
+    if online:
+        for name, used in (("linear", uses_linear), ("github", uses_github)):
+            if not used:
+                continue
+            try:
+                providers.get(cfg, name).check_access()
+                add(OK, f"{name} access", "credentials accepted")
+            except ProviderError as e:
+                add(FAIL, f"{name} access", str(e))
+    return out

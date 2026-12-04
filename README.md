@@ -1,17 +1,33 @@
 # earsie
 
 Validate, author and organize software requirements written in
-[EARS](https://alistairmavin.com/ears/) (Easy Approach to Requirements Syntax).
+[EARS](https://alistairmavin.com/ears/) (Easy Approach to Requirements Syntax),
+with optional [Gherkin](https://cucumber.io/docs/gherkin/reference/) scenarios
+as acceptance criteria, linked to tickets in Linear, GitHub or the repo itself.
 
-`earsie` is deterministic and uses no LLM. The only command that uses the
-network is `earsie fetch`, which reads issues from Linear. It is meant to be
-run by you, or by Claude Code in a draft → check → fix loop.
+`earsie` helps people write requirements that others can read and test. It is
+deterministic and uses no LLM: it checks structure and never writes or
+rewrites content. It is meant to be run by you, or by Claude Code through the
+skill it installs. Everything works locally; the network is used only by the
+commands that talk to a tracker (`fetch`, `publish`, `ticket create|link` for
+Linear or GitHub, `projects`, `doctor --online`).
 
 ## Install
 
 ```sh
-uv tool install /path/to/earsie     # or, while developing: uv sync && uv run earsie
+uv tool install /path/to/earsie   # or a git URL: uv tool install git+<url>
+earsie install     # the Claude Code skill, for every project (~/.claude/skills/earsie)
+earsie doctor      # what is set up and what is missing
 ```
+
+`uv tool` gives earsie its own environment, so it never touches the
+dependencies of the project you work in (`pipx install` works the same way).
+Both `install` and `doctor` are safe to run any time.
+
+To update: `uv tool upgrade earsie && earsie install`. `install` replaces a
+skill file it wrote earlier, and leaves one you have edited alone unless you
+pass `--force`. `earsie install --project .` puts the skill in one project
+instead.
 
 ## Requirements repo
 
@@ -20,10 +36,14 @@ Requirements live in their own repo, one per product, marked by `earsie.toml`:
 ```
 earsie.toml
 requirements/
-  platform/            # a component, declared in earsie.toml
-    login.md           # a feature
+  platform/              # a component, declared in earsie.toml
+    login.md             # a feature: its requirements
+    login.feature        # optional: Gherkin scenarios for them
   billing-app/
     refunds.md
+.earsie/
+  ids.json               # ID counters, so numbers are never reused
+  tickets/LOC-1.json     # local tickets, if you use them
 ```
 
 ```sh
@@ -47,130 +67,178 @@ Free-form notes, ignored by the checker.
 ```
 
 - `status` is `draft`, `approved` or `deprecated`.
-- Requirements derived from an issue are named `<ISSUE>.<n>` (for example
+- Requirements derived from a ticket are named `<TICKET>.<n>` (for example
   `ENG-123.2`) and carry `- source: ENG-123 @ <hash>`.
 - Level-3 headings are reserved for requirement IDs.
-
-## Commands
 
 ```sh
 earsie new                 # guided: pick a pattern, fill the slots
 earsie new -c platform -f login --when "a user signs in" --response "record the sign-in time"
-earsie check               # all requirements
+earsie check               # everything; exit code 1 on any error
 earsie check requirements/billing-app --json
 earsie check --text "The platform shall respond within 200 ms."
-```
-
-`check` exits with 1 if there is any error. `new` writes the requirement only
-if it has no errors, and always as `draft`.
-
-```sh
-earsie list                          # grouped by component
-earsie list --by pattern             # or feature, status, source
-earsie list --status draft -c platform --json
-earsie approve PLAT-001 PLAT-002     # refused for a requirement with errors
+earsie list --by pattern   # or component, feature, status, source
+earsie approve PLAT-001    # refused for a requirement with errors
 earsie deprecate PLAT-003
 earsie move PLAT-002 -c billing-app -f audit-trail   # ID, metadata and notes are kept
 earsie add-component "mobile-app:MOB:the mobile app"
 ```
 
-## Issues from a tracker
+`new` writes a requirement only if it has no errors, and always as `draft`.
 
-`earsie` keeps a snapshot of each issue that requirements are written from.
-`fetch` reads issues from Linear; `import` takes issue JSON from anywhere else
-(Claude Code through the Linear MCP server, or an export):
+## Gherkin scenarios (optional)
 
-```sh
-earsie fetch ENG-123 ENG-124         # needs LINEAR_API_KEY, see below
-earsie import issues.json            # or pipe JSON on standard input
-earsie new -c billing-app -f refunds --source ENG-123 \
-  --text "If a refund exceeds 500 EUR, then the billing app shall require manager approval."
-earsie trace ENG-123                 # the issue and every requirement derived from it
-earsie trace ENG-123.1               # one requirement and its source
+Scenarios go in a `.feature` file beside the requirements they test, tagged
+with the requirement IDs:
+
+```gherkin
+Feature: Refunds
+
+  @ENG-123.1 @draft
+  Scenario: A refund over the limit waits for a manager
+    Given an order of 800 EUR
+    When the customer asks for a full refund
+    Then the refund waits for manager approval
 ```
 
-`fetch` needs a Linear personal API key with the Read permission in the
-`LINEAR_API_KEY` environment variable. It sends one read-only query per issue
-to `https://api.linear.app/graphql` and never changes anything in Linear.
+`earsie check` checks their structure (a Feature, steps in Given/When/Then
+order, a Then in every scenario, Examples for every outline placeholder,
+consistent tables, closed doc strings) and that every tag names a requirement
+that exists. `@draft` marks a scenario not yet approved;
+`earsie approve requirements/billing-app/refunds.feature [--scenario NAME]`
+removes it from scenarios with no errors. `earsie trace` lists the scenarios
+of each requirement.
 
-For `import`, the input is one issue object, a list, or `{"issues": [...]}`. Each issue needs
-`identifier` and `title`; `description`, `state`, `labels`, `url` and
-`updatedAt` are kept when present.
+## Tickets and policies
 
-Snapshots go to `sources_dir` from `earsie.toml`, under `linear/`. A requirement
-records a hash of the issue's title and description at the time it was written.
-When a later import brings different content, `import`, `check` (rule
-`source-changed`, a warning), `list` and `trace` flag the requirement, and
-`trace` shows what changed. No requirement is edited. Once you have reviewed
-it, record the new content as the baseline:
+A ticket is a Linear issue, a GitHub issue, or a local ticket kept in the repo.
+Not every ticket needs a formal specification, and a parent and its children
+rarely need the same. Policies say what each ticket needs:
+
+```toml
+[policies.epic]
+ears = "optional"        # "required", "optional" or "none"
+gherkin = "none"
+
+[policies.story]
+ears = "required"
+gherkin = "required"
+
+[[policy_rules]]                         # the first matching rule wins
+match = { has_children = true }
+policy = "epic"
+
+[[policy_rules]]
+match = { labels_any = ["acceptance"] }
+policy = "story"
+
+[tickets."ENG-40"]                       # one ticket, set by hand
+policy = "story"
+```
+
+Rules can match `labels_any`, `labels_all`, `has_parent`, `has_children`,
+`provider`, `team`, `repo`, `project`, `kind` and `state`. With no rule
+matching, `default_policy` applies (the built-in `default`: both optional,
+nothing required). The built-in `none` needs nothing.
+
+```sh
+earsie status ENG-100 --tree   # each ticket's policy, why, and what is missing
+earsie ticket list             # stored tickets with policy and parent
+earsie ticket create local --title "Refunds" --description "..."
+earsie ticket create local --title "Manager approval" --parent LOC-1 --label acceptance
+earsie ticket edit LOC-2 --description "..."
+earsie ticket link LOC-3 --parent LOC-1
+```
+
+`check` reports unmet policies as `policy-ears-missing` and
+`policy-gherkin-missing` (warnings by default). A ticket's EARS need is met by
+one approved requirement derived from it; its Gherkin need, when every
+approved requirement has an approved scenario.
+
+## Linear and GitHub
+
+`earsie` reads tickets from the tracker and keeps a snapshot of each one. A
+requirement records a hash of its ticket's title and description; when a later
+fetch brings different content, `fetch`, `check`, `list` and `trace` flag the
+requirement and `trace` shows what changed. No requirement is edited. Once you
+have reviewed it:
 
 ```sh
 earsie trace ENG-123.1 --reviewed
 ```
 
-## With Claude Code
-
-`earsie init` installs a Claude Code skill at `.claude/skills/earsie/SKILL.md`
-in the requirements repo. It teaches Claude Code the loop: fetch an issue,
-`earsie import` it, draft EARS sentences, `earsie check` each one, and add them
-with `earsie new --source`. Claude Code only writes drafts; approving, and
-marking a changed issue as reviewed, stay with you. When you ask it to publish
-an issue, it writes the approved requirements back to the issue's description.
-
-After upgrading `earsie`, refresh the skill with `earsie init --update-skill`.
-
-### Publishing approved requirements
-
 ```sh
-earsie export ENG-123                 # the section, to paste by hand
-earsie export ENG-123 --description   # the whole description, section replaced or added
+earsie fetch ENG-123                 # Linear
+earsie fetch acme/billing#7          # GitHub, stored as BGH-7
+earsie fetch ENG-100 --children      # a parent and its sub-tickets
+earsie projects linear               # teams and projects; 'github' lists repos
+earsie ticket create linear --team ENG --title "..." --parent ENG-100 --yes
+earsie ticket create github --repo acme/billing --title "..." --yes
+earsie ticket link ENG-124 --parent ENG-100 --yes
+earsie import issues.json            # issue JSON from anywhere else
 ```
 
-The section lists the approved requirements derived from the issue under a
-"Requirements (EARS)" heading, placed at the end of the description. `earsie`
-does not write to Linear: you paste the text, or Claude Code saves it through
-the Linear MCP server. The section is ignored when issue content is compared,
-so publishing does not flag the requirements as out of date.
+Commands that change a tracker show what they would send and send nothing
+without `--yes`.
 
-### Connecting Linear
+**Linear.** Create a personal API key (Settings > Account > Security &
+Access): Read to fetch, Read and Write to create, link and publish. Restrict
+it to the teams you need, and export it:
 
-`earsie fetch` only needs steps 1 and 2 below, with a Read key. The rest is for
-Claude Code, which reaches Linear through Linear's MCP server. What it can do there is
-decided on Linear's side, by the endpoint and by the key's permissions:
+```sh
+export LINEAR_API_KEY=lin_api_...
+```
 
-| Mode | Endpoint | Key permissions |
-|---|---|---|
-| Read-only | `https://mcp.linear.app/mcp/readonly` | Read |
-| Read and publish | `https://mcp.linear.app/mcp` | Read, Write |
+Optionally list your teams in `earsie.toml` (`[providers.linear] teams =
+["ENG"]`); with one team, `ticket create` needs no `--team`.
 
-Updating an issue's description needs the Write permission, which also allows
-other changes; the skill limits Claude Code to replacing the description with
-`earsie export` output, and only when you ask. Restrict the key to the teams
-you need in either mode. The steps below use the read-only endpoint; for
-publishing, use the other URL and a key with Write.
+**GitHub.** Give each repo a short key; it names the repo's issues in
+requirement IDs:
 
-1. In Linear, open Settings > Account > Security & Access and create a personal
-   API key with the permissions for your mode, restricted to the teams you need.
-2. Export it in your shell profile:
+```toml
+[providers.github]
+repos = [{ repo = "acme/billing", key = "BGH" }]
+```
 
-   ```sh
-   export LINEAR_API_KEY=lin_api_...
-   ```
+The token comes from `GITHUB_TOKEN` or `GH_TOKEN` (a fine-grained token with
+Issues read, or read and write), or from a signed-in GitHub CLI
+(`gh auth login`). Parents and children are GitHub sub-issues; on a server
+without them, tickets have no relations. GitHub Projects are not supported yet.
 
-3. Add the endpoint to Claude Code. The single quotes matter:
-   they store the variable's name, not the key, in Claude Code's configuration.
+**Local tickets** use the key `LOC` (change it with `[providers.local] key`).
 
-   ```sh
-   claude mcp add --transport http linear https://mcp.linear.app/mcp/readonly \
-     --header 'Authorization: Bearer ${LINEAR_API_KEY}'
-   ```
+Keys are never written to any file, by `earsie` or in a requirements repo.
+Ticket keys must not be the same as a component prefix.
 
-4. Start a new Claude Code session in the requirements repo and run `/mcp` to
-   confirm the `linear` server is connected.
+## Publishing
 
-The key is never written to a file in this repo or in a requirements repo.
-`earsie fetch` reads it from the environment to send it to Linear, and nothing
-else in `earsie` uses it.
+```sh
+earsie publish ENG-123          # fetch, check, and show the change
+earsie publish ENG-123 --yes    # write it
+earsie export ENG-123           # the same sections, to paste by hand
+```
+
+`publish` writes the approved requirements of a ticket into its description,
+under "Requirements (EARS)", and its approved scenarios under "Acceptance
+criteria (Gherkin)" unless the ticket's policy says `gherkin = "none"`. Only
+these sections change; the rest of the description is kept as it is in the
+tracker, and the sections are left out of the content hash, so publishing does
+not flag anything as changed.
+
+It refuses when nothing is approved, when the ticket changed after a
+requirement was written (review it first), or when the policy is not met
+(`--allow-incomplete` overrides). Before writing it checks that the ticket did
+not change meanwhile; afterwards it fetches the ticket again and warns if the
+tracker reformatted the sections.
+
+## With Claude Code
+
+`earsie install` puts a skill in `~/.claude/skills/earsie/`. It teaches Claude
+Code to fetch a ticket, check its policy, draft EARS requirements and Gherkin
+scenarios, check each one, and add them as drafts. Approving, marking changed
+tickets as reviewed, and every change to a tracker stay with you: Claude Code
+shows you what `publish` or `ticket create` would send, and adds `--yes` only
+when you agree.
 
 ## What is checked
 
@@ -200,9 +268,15 @@ under `[rules]` in `earsie.toml`):
 | `pronoun` | "it", "they" in the response |
 | `passive-voice` | passive response with no actor |
 | `misplaced-clause` | a condition after `shall`, or two clauses with no comma between them |
+| `source-changed` | the requirement's ticket changed after it was written |
+| `policy-ears-missing`, `policy-gherkin-missing` | a ticket's policy is not met |
+| `gherkin-multiple-cycles`, `gherkin-untraced`, `gherkin-deprecated-requirement` | a scenario with a second When/Then, no requirement tag, or a deprecated requirement |
 
 `joined-response` (action detection), `passive-voice` and `misplaced-clause`
 are word-pattern heuristics and are reported as low confidence.
+
+Exit codes: 0 ok, 1 findings or refused, 2 usage or configuration, 3 tracker
+or network.
 
 ## Development
 
@@ -211,3 +285,9 @@ uv sync
 uv run pytest
 uv run ruff check
 ```
+
+The code is in four layers: `core/` (EARS, quality rules, Gherkin, policies,
+managed sections; no I/O), `storage/` (files), `providers/` (Linear, GitHub,
+local tickets; the only network code, on the standard library) and
+`services/` (the use cases the CLI calls). This repo is itself an earsie
+requirements repo: `earsie status LOC-1 --tree` shows the roadmap.
