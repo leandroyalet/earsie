@@ -10,7 +10,7 @@ from ..core.model import ERROR, Finding, Ticket
 from ..storage import requirements as store
 from ..storage import tickets
 from ..storage.config import Config
-from .check import check_repo
+from .check import check_repo, check_sentence
 
 
 class NotFoundError(Exception):
@@ -131,6 +131,60 @@ def set_status(cfg: Config, ids: list[str], status: str) -> list[StatusChange]:
         before = entry.meta.get("status")
         store.set_meta(entry, "status", status)
         out.append(StatusChange(req_id, before=before))
+    return out
+
+
+@dataclass
+class Edit:
+    id: str
+    file: str
+    before: str
+    text: str
+    pattern: str | None
+    findings: list[Finding]
+    status_before: str | None
+    status: str | None
+    written: bool = False
+    problem: str | None = None
+
+
+def edit(cfg: Config, req_id: str, text: str) -> Edit:
+    """Replace a requirement's sentence with `text`, as given.
+
+    Nothing is written if the sentence has errors, or for a deprecated
+    requirement. An approved requirement goes back to draft: the change needs
+    approving again. The ID, the source and the notes are kept.
+    """
+    text = " ".join(text.split())
+    matches = [e for e in store.load_all(cfg)[0] if e.id == req_id]
+    if not matches:
+        raise NotFoundError(f"no requirement {req_id}")
+    entry = matches[0]
+    status = entry.meta.get("status")
+    parsed, findings = check_sentence(text, cfg)
+    out = Edit(
+        req_id,
+        str(entry.file.relative_to(cfg.root)),
+        entry.text,
+        text,
+        parsed.pattern,
+        findings,
+        status,
+        status,
+    )
+    if len(matches) > 1:
+        out.problem = "the ID is used by more than one requirement; fix that first"
+    elif status == "deprecated":
+        out.problem = "it is deprecated; write a new requirement instead"
+    elif any(f.severity == ERROR for f in findings):
+        out.problem = "not written: the sentence has errors"
+    elif text != entry.text:
+        store.replace_text(entry, text)
+        if status == "approved":
+            fresh = next(e for e in store.parse_file(entry.file)[0] if e.id == req_id)
+            store.set_meta(fresh, "status", "draft")
+            out.status = "draft"
+        out.written = True
     return out
 
 

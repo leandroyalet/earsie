@@ -35,11 +35,22 @@ you, and you never let it stand in for the user's decisions.
   what the ticket supports and list each gap as an open question.
 - **IDs are permanent.** Never renumber, reuse or hand-write an ID; `earsie
   new` assigns them.
+- **Use only what earsie and the user tell you.** Never make up a ticket key,
+  a requirement ID, a parent or child, a label or anything else a tracker
+  holds. If `earsie` has not printed it and the user has not said it, ask.
+- **Report, do not repair.** When `earsie check` finds errors in requirements
+  or scenarios you were not asked to change, list them for the user; do not
+  fix them on your own.
+- **Change requirements and scenarios through earsie.** Add requirements
+  with `earsie new` and change them with `earsie edit`; add scenarios with
+  `earsie scenario add` and change them with `earsie scenario edit`. Do not
+  edit the `.md` or `.feature` files by hand.
 
 ## Before writing
 
-1. Read `earsie.toml`: the components, the subject phrases each one allows
-   before `shall`, the policies and the tracker settings.
+1. Run `earsie config --json`: the components, the subject phrases each one
+   allows before `shall`, the policies and the tracker settings. If it fails
+   with `"code": "config"`, show the user the message and stop.
 2. Run `earsie list --by feature` to see what exists, so new requirements go
    in the right file and do not repeat existing ones.
 
@@ -66,9 +77,12 @@ you, and you never let it stand in for the user's decisions.
    Each ticket has its own policy. A parent is often an epic that needs no
    formal specification while its children do; do not copy a parent's
    requirements into its children, or the reverse.
-3. Read the ticket (`earsie trace ENG-123` shows the stored text) and list each
-   distinct, testable behaviour. One behaviour becomes one requirement. Skip
-   implementation notes, estimates and discussion.
+3. Read the ticket with `earsie ticket show ENG-123` (its description,
+   labels, relations, policy and the requirements already derived from it)
+   and list each distinct, testable behaviour. One behaviour becomes one
+   requirement. Skip implementation notes, estimates and discussion. If the
+   ticket does not say who acts, what triggers the behaviour or what the
+   system does, ask the user before drafting.
 4. For each behaviour, pick the component and feature, draft the sentence and
    check it before writing anything:
 
@@ -81,8 +95,11 @@ you, and you never let it stand in for the user's decisions.
 5. Add it. The ID (`ENG-123.1`, ...) and the source hash are assigned for you:
 
    ```sh
-   earsie new -c <component> -f <feature> --source ENG-123 --text "<sentence>"
+   earsie new -c <component> -f <feature> --source ENG-123 --text "<sentence>" --json
    ```
+
+   The answer has the new `id` and `file`. Nothing is written when `valid` is
+   false.
 6. If the policy needs scenarios, write them (see Gherkin below).
 7. Report: requirements added (ID and sentence), scenarios added, warnings
    you left and why, open questions, and what `earsie status` still lists.
@@ -129,29 +146,39 @@ response, and passive responses with no actor.
 
 ## Gherkin
 
-Scenarios go in `requirements/<component>/<feature>.feature`, beside the
-`.md` file of the requirements they test:
+Write the scenarios in Gherkin and give them to `earsie scenario add`. It
+checks them and adds them, tagged `@draft`, to the `.feature` file beside the
+`.md` file of the requirements they test, creating it if needed:
 
-```gherkin
-Feature: Refunds
-
-  @ENG-123.1 @draft
-  Scenario: A refund over the limit waits for a manager
-    Given an order of 800 EUR
-    When the customer asks for a full refund
-    Then the refund waits for manager approval
+```sh
+earsie scenario add --json --input - <<'EOF'
+@ENG-123.1
+Scenario: A refund over the limit waits for a manager
+  Given an order of 800 EUR
+  When the customer asks for a full refund
+  Then the refund waits for manager approval
+EOF
 ```
 
+Nothing is written if anything has an error; the `findings` say what to fix,
+with line numbers in the text you gave. Give scenarios only: a `Feature`,
+`Background` or `Rule` line is the user's to write.
+
 - Tag each scenario with the IDs of the requirements it tests (`@ENG-123.1`,
-  `@PLAT-004`; a ticket key such as `@ENG-123` does not link anything), and
-  with `@draft`. Only the user removes `@draft`, with `earsie approve <file>`.
+  `@PLAT-004`; a ticket key such as `@ENG-123` does not link anything). All
+  the scenarios of one call must test requirements of the same feature file.
+  Only the user removes `@draft`, with `earsie approve <file>`.
+- To change a scenario, only when the user asks:
+  `earsie scenario edit <file> "<scenario name>" --input - --json`, with the
+  whole new scenario. An approved scenario becomes a draft again, so propose
+  the change to the user first.
 - One behaviour per scenario: Given (context), When (one action), Then
   (observable outcome). Use Scenario Outline with Examples for the same
   behaviour over several values.
 - Concrete values come from the ticket or the requirement. If they are
   missing, ask; do not invent them.
-- Check the file: `earsie check requirements/<component>/<feature>.feature`.
-  English keywords only.
+- English keywords only. `earsie check ENG-123.1` checks a requirement and
+  its scenarios together.
 
 ## Tickets
 
@@ -174,15 +201,17 @@ chosen by label.
 
 Only when the user asks to publish or update a specific ticket:
 
-1. `earsie publish ENG-123` fetches the ticket and shows the change to its
+1. Run `earsie check ENG-123` first: the ticket's requirements, their
+   scenarios and its policy. Report every error and stop until it is fixed.
+2. `earsie publish ENG-123` fetches the ticket and shows the change to its
    description: an updated "Requirements (EARS)" section and, when the policy
    allows and scenarios are approved, an "Acceptance criteria (Gherkin)"
    section. The rest of the description is never touched; text someone wrote
    under a published section is kept, and shows as a ticket change to review.
-2. If it says `blocked:`, explain the reasons (drafts not approved, the
+3. If it says `blocked:`, explain the reasons (drafts not approved, the
    ticket changed and requirements need review, the policy is not met) and
    stop.
-3. Show the user the diff. With their agreement, run it again with `--yes`.
+4. Show the user the diff. With their agreement, run it again with `--yes`.
    Report any warning, such as the tracker reformatting the section.
 
 ## When a ticket has changed
@@ -195,20 +224,47 @@ scenarios are affected, and propose new wording. Clearing the flag
 
 ## Changing existing requirements
 
-Edit the sentence in its Markdown file, leaving the `### <ID>` heading and the
-metadata lines alone, then run `earsie check <file>`. If the requirement is
-`approved`, propose the new wording to the user instead of editing it.
+Only when the user asks for that requirement:
+
+```sh
+earsie edit ENG-123.1 --text "<the whole new sentence>" --json
+```
+
+It checks the sentence and writes it only if it has no errors; the ID, the
+source and the notes stay. An `approved` requirement goes back to `draft`, so
+propose the wording to the user first and edit it only once they agree. A
+`deprecated` one is not edited: write a new requirement instead.
 
 ## Other commands
 
 ```sh
 earsie check                     # everything; exit code 1 on any error
+earsie check ENG-123.1           # one requirement and its scenarios
+earsie check ENG-123             # a ticket: its requirements, scenarios and policy
 earsie list --by pattern         # or component, feature, status, source
 earsie trace ENG-123 --json      # ticket, requirements, scenarios, drift
+earsie ticket show ENG-123       # the stored ticket, description included
+earsie config                    # the settings earsie reads from earsie.toml
 earsie export ENG-123            # the sections publish would write, for pasting
 earsie move <ID> -c <component> -f <feature>
 earsie doctor                    # installation, repo and credentials
 ```
 
-Exit codes: 0 ok, 1 findings or refused, 2 usage or configuration, 3 tracker
-or network.
+## Reading the output
+
+Add `--json` to any command except `init` and `install` to get one JSON
+object on stdout, and nothing else there:
+
+- `success` is true exactly when the exit code is 0.
+- When the command could not run, `error` says why: `{"code", "message"}`.
+  The codes are `usage`, `not_found`, `config`, `data` (a stored file cannot
+  be read), `refused`, `conflict` and `tracker`. Tell the user the message;
+  do not retry a `refused`, `conflict` or `tracker` error with other flags.
+- Checks report `valid` and `findings`. Each finding has `rule`, `severity`
+  (`error` or `warning`), `message` and `confidence`; a `low` confidence
+  finding is a heuristic, so say so when you report it.
+- `earsie status --json` has `complete` per ticket; `earsie publish --json`
+  has `blocked` (the reasons) and `written`.
+
+Exit codes: 0 done, 1 findings or a refusal, 2 a wrong request or a broken
+repo, 3 the tracker or the network.

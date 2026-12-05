@@ -58,6 +58,7 @@ class Report:
 
     def to_dict(self) -> dict:
         return {
+            "valid": self.errors == 0,
             "summary": {
                 "checked": len(self.results),
                 "errors": self.errors,
@@ -228,3 +229,32 @@ def ticket_results(cfg: Config, entries: list[store.Entry]) -> list[TicketResult
         c = coverage(cfg, t, entries, covered)
         out.append(TicketResult(t.identifier, t.title, c.policy.name, c.findings))
     return out
+
+
+def check_ids(cfg: Config, ids: Iterable[str]) -> Report:
+    """Check what some IDs name: a requirement ID names that requirement; a
+    ticket key names the requirements derived from it and the ticket's policy.
+    The scenarios tagged with those requirements are checked too, and the file
+    problems of the files that hold them."""
+    from .requirements import NotFoundError
+
+    entries = store.load_all(cfg)[0]
+    chosen: set[str] = set()
+    keys: set[str] = set()
+    for ident in ids:
+        hits = [e for e in entries if e.id == ident]
+        if not hits:
+            hits = [e for e in entries if e.source and e.source[0] == ident]
+            if not hits and tickets.load(cfg, ident) is None:
+                raise NotFoundError(f"'{ident}' is neither a requirement ID nor a stored ticket")
+            keys.add(ident)
+        chosen |= {e.id for e in hits}
+
+    full = check_repo(cfg)
+    report = Report(root=cfg.root)
+    report.results = [r for r in full.results if r.id in chosen]
+    report.scenarios = [s for s in full.scenarios if chosen & set(s.requirements)]
+    files = {r.file for r in report.results} | {s.file for s in report.scenarios}
+    report.problems = [p for p in full.problems if _rel(p.file, cfg.root) in files]
+    report.tickets = [t for t in full.tickets if t.id in keys]
+    return report

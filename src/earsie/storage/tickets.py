@@ -26,7 +26,13 @@ MISSING = "snapshot-missing"
 
 
 class TicketError(Exception):
-    pass
+    """A ticket request that cannot be met. `code` is its error code in JSON
+    output: "usage" (a wrong request), "not_found", "data" (a stored file that
+    cannot be read) or "refused"."""
+
+    def __init__(self, message: str, code: str = "usage"):
+        super().__init__(message)
+        self.code = code
 
 
 def provider_for(cfg: Config, key: str) -> str:
@@ -128,7 +134,7 @@ def _read(path: Path) -> Ticket | None:
             if not isinstance(getattr(ticket, name), str):
                 raise ValueError(f"'{name}' must be text")
     except (ValueError, TypeError) as e:  # bad JSON, bad UTF-8, or missing fields
-        raise TicketError(f"{path} cannot be read ({e}); fix or remove it") from e
+        raise TicketError(f"{path} cannot be read ({e}); fix or remove it", "data") from e
     if ticket.provider == "local":
         # A local ticket is the original and may be edited by hand or by a merge:
         # its hash is what its text says now, not what the file recorded.

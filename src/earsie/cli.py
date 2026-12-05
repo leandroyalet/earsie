@@ -18,33 +18,78 @@ from .services.check import Report, Result, check_repo, check_sentence
 from .storage import config, tickets
 from .storage import requirements as store
 
+# ---------------------------------------------------------------- output
+#
+# The output contract (README › JSON output). With --json, stdout holds one
+# JSON object and nothing else. "success" is true exactly when the exit code
+# is 0. A command that stops before it has a result says why under "error",
+# as {"code", "message"}; findings are part of a result, never an "error".
+# Exit codes: 0 done, 1 findings or a refusal, 2 a wrong request or a broken
+# repo, 3 the tracker or the network.
 
-def _fail(message: str) -> typer.Exit:
+USAGE, NOT_FOUND, CONFIG, DATA = "usage", "not_found", "config", "data"
+REFUSED, CONFLICT, TRACKER = "refused", "conflict", "tracker"
+EXIT_CODES = {
+    USAGE: 2, NOT_FOUND: 2, CONFIG: 2, DATA: 2, REFUSED: 1, CONFLICT: 1, TRACKER: 3,
+}  # fmt: skip
+
+_json_output = False  # set from the arguments of each invocation, by _Group
+_Json = Annotated[bool, typer.Option("--json", help="One JSON object on stdout.")]
+
+
+def _emit(payload: dict, code: int = 0) -> typer.Exit:
+    """Print the JSON result; the caller raises what this returns."""
+    typer.echo(json.dumps({"success": code == 0, **payload}, indent=2, ensure_ascii=False))
+    return typer.Exit(code)
+
+
+def _fail(message: str, code: str = USAGE) -> typer.Exit:
+    if _json_output:
+        return _emit({"error": {"code": code, "message": message}}, EXIT_CODES[code])
     typer.echo(f"error: {message}", err=True)
-    return typer.Exit(2)
+    return typer.Exit(EXIT_CODES[code])
 
 
 def _provider_fail(error: ProviderError) -> typer.Exit:
-    """Exit 2 for a wrong request, 1 for a refusal, 3 for a tracker or network failure."""
-    typer.echo(f"error: {error}", err=True)
-    return typer.Exit(2 if isinstance(error, Invalid) else 1 if isinstance(error, Conflict) else 3)
+    """A wrong request (2), a refusal (1), or a tracker or network failure (3)."""
+    code = (
+        USAGE
+        if isinstance(error, Invalid)
+        else CONFLICT
+        if isinstance(error, Conflict)
+        else TRACKER
+    )
+    return _fail(str(error), code)
+
+
+def _is_usage_error(error: Exception) -> bool:
+    # Typer ships its own copy of click, so the class is matched by name.
+    return any(c.__name__ == "UsageError" for c in type(error).__mro__)
 
 
 class _Group(TyperGroup):
     """Turns the errors any command can meet into a message and an exit code."""
 
     def invoke(self, ctx):
+        global _json_output
+        args = [*getattr(ctx, "_protected_args", getattr(ctx, "protected_args", [])), *ctx.args]
+        _json_output = "--json" in args
         try:
             return super().invoke(ctx)
         except ProviderError as e:
             raise _provider_fail(e) from e
-        except (
-            config.ConfigError,
-            tickets.TicketError,
-            store.StoreError,
-            UnicodeDecodeError,
-        ) as e:
-            raise _fail(str(e)) from e
+        except config.ConfigError as e:
+            raise _fail(str(e), CONFIG) from e
+        except tickets.TicketError as e:
+            raise _fail(str(e), e.code) from e
+        except reqs.NotFoundError as e:
+            raise _fail(str(e), NOT_FOUND) from e
+        except (store.StoreError, UnicodeDecodeError) as e:
+            raise _fail(str(e), DATA) from e
+        except Exception as e:
+            if _json_output and _is_usage_error(e):
+                raise _fail(e.format_message()) from e
+            raise
 
 
 app = typer.Typer(
@@ -59,7 +104,7 @@ def _load() -> config.Config:
     try:
         return config.load(config.find_root())
     except config.ConfigError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), CONFIG) from e
 
 
 # ---------------------------------------------------------------- init
@@ -122,7 +167,9 @@ def init(
     target = root / config.CONFIG_NAME
     if update_skill:
         if not target.exists():
-            raise _fail(f"{target} not found; run 'earsie init' without --update-skill first")
+            raise _fail(
+                f"{target} not found; run 'earsie init' without --update-skill first", NOT_FOUND
+            )
         typer.echo(_install_skill(root, force=force))
         return
     if target.exists():
@@ -191,19 +238,19 @@ def doctor(
     online: Annotated[
         bool, typer.Option("--online", help="Also check the credentials with each tracker.")
     ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Check the installation, the requirements repo and the tracker credentials."""
     from .services import doctor as doc
 
     checks = doc.run(online=online)
+    code = 1 if any(c.status == doc.FAIL for c in checks) else 0
     if as_json:
-        typer.echo(json.dumps([c.__dict__ for c in checks], indent=2))
-    else:
-        width = max(len(c.name) for c in checks)
-        for c in checks:
-            typer.echo(f"{c.status:<4}  {c.name:<{width}}  {c.detail}")
-    raise typer.Exit(1 if any(c.status == doc.FAIL for c in checks) else 0)
+        raise _emit({"checks": [c.__dict__ for c in checks]}, code)
+    width = max(len(c.name) for c in checks)
+    for c in checks:
+        typer.echo(f"{c.status:<4}  {c.name:<{width}}  {c.detail}")
+    raise typer.Exit(code)
 
 
 # ---------------------------------------------------------------- check
@@ -246,31 +293,45 @@ def _print_report(report: Report) -> None:
 
 @app.command()
 def check(
-    paths: Annotated[
-        list[Path] | None, typer.Argument(help="Files or folders. Default: all requirements.")
+    targets: Annotated[
+        list[str] | None,
+        typer.Argument(
+            metavar="[PATH_OR_ID]...",
+            help="Files or folders, or requirement IDs and ticket keys. Default: everything.",
+        ),
     ] = None,
     text: Annotated[str | None, typer.Option(help="Check one sentence instead of files.")] = None,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
-    """Check requirements against EARS syntax and the quality rules.
+    """Check requirements and scenarios against EARS, Gherkin and the quality rules.
 
-    Exits with 1 if any error is found; warnings do not change the exit code.
+    A requirement ID checks that requirement and its scenarios; a ticket key
+    checks the requirements derived from it, their scenarios and the ticket's
+    policy. Exits with 1 if any error is found; warnings do not change it.
     """
+    from .services.check import check_ids
+
     cfg = _load()
+    targets = targets or []
     if text is not None:
+        if targets:
+            raise _fail("--text cannot be combined with paths or IDs")
         parsed, findings = check_sentence(text, cfg)
         result = Result(None, None, None, parsed.text, None, parsed.pattern, findings)
         report = Report(results=[result], root=cfg.root)
     else:
-        for p in paths or []:
-            if not p.exists():
-                raise _fail(f"{p} does not exist")
-        report = check_repo(cfg, paths or [])
+        paths = [Path(t) for t in targets if Path(t).exists()]
+        ids = [t for t in targets if not Path(t).exists()]
+        for ident in ids:
+            if not store.ID_RE.match(ident):
+                raise _fail(f"{ident} does not exist", NOT_FOUND)
+        if paths and ids:
+            raise _fail("give paths or IDs, not both")
+        report = check_ids(cfg, ids) if ids else check_repo(cfg, paths)
 
     if as_json:
-        typer.echo(json.dumps(report.to_dict(), indent=2))
-    else:
-        _print_report(report)
+        raise _emit(report.to_dict(), 1 if report.errors else 0)
+    _print_report(report)
     raise typer.Exit(1 if report.errors else 0)
 
 
@@ -338,6 +399,9 @@ def new(
         typer.Option(help="Imported issue this requirement is derived from, e.g. ENG-123."),
     ] = None,
     dry_run: Annotated[bool, typer.Option(help="Show the sentence; write nothing.")] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Machine-readable output. Never asks anything.")
+    ] = False,
 ) -> None:
     """Author a requirement from an EARS template and add it as a draft.
 
@@ -350,10 +414,22 @@ def new(
     if source is not None:
         snapshot = tickets.load(cfg, source)
         if snapshot is None:
-            raise _fail(f"no snapshot for {source}; fetch or import the ticket first")
+            raise _fail(f"no snapshot for {source}; fetch or import the ticket first", NOT_FOUND)
     if not cfg.components:
-        raise _fail("no components declared in earsie.toml")
+        raise _fail("no components declared in earsie.toml", CONFIG)
     folders = [c.folder for c in cfg.components]
+    if as_json:  # nothing may be asked: a prompt would land in the JSON
+        missing = [
+            flag
+            for flag, absent in (
+                ("--component", component is None and len(folders) > 1),
+                ("--feature", feature is None),
+                ("--text or --response", text is None and response is None),
+            )
+            if absent
+        ]
+        if missing:
+            raise _fail(f"with --json, give {', '.join(missing)}")
 
     if component is None:
         component = folders[0] if len(folders) == 1 else _choose("Component", folders)
@@ -372,24 +448,39 @@ def new(
     else:
         sentence = _from_slots(cfg, comp, slots, subject, response)
     parsed, findings = check_sentence(sentence, cfg)
+    errors = any(f.severity == ERROR for f in findings)
 
+    req_id = path = source_line = None
+    if not errors and not dry_run:
+        if snapshot is not None:
+            req_id = store.next_id(cfg, snapshot.identifier, derived=True)
+            source_line = f"{snapshot.identifier} @ {snapshot.short_hash}"
+        else:
+            req_id = store.next_id(cfg, comp.prefix)
+        path = store.append_entry(cfg, comp.folder, feature, req_id, sentence, source=source_line)
+
+    if as_json:
+        out = {
+            "written": path is not None,
+            "id": req_id,
+            "file": str(path.relative_to(cfg.root)) if path else None,
+            "text": sentence,
+            "pattern": parsed.pattern,
+            "status": "draft" if path else None,
+            "source": source_line,
+            "valid": not errors,
+            "findings": [f.to_dict() for f in findings],
+        }
+        raise _emit(out, 1 if errors else 0)
     typer.echo(sentence)
     typer.echo(f"  pattern: {parsed.pattern or 'not EARS'}")
     for f in findings:
         typer.echo(_finding_line(f))
-    if any(f.severity == ERROR for f in findings):
+    if errors:
         typer.echo("Not written: fix the errors above.", err=True)
         raise typer.Exit(1)
-    if dry_run:
-        return
-
-    if snapshot is not None:
-        req_id = store.next_id(cfg, snapshot.identifier, derived=True)
-        source_line = f"{snapshot.identifier} @ {snapshot.short_hash}"
-    else:
-        req_id, source_line = store.next_id(cfg, comp.prefix), None
-    path = store.append_entry(cfg, comp.folder, feature, req_id, sentence, source=source_line)
-    typer.echo(f"Added {req_id} (draft) to {path.relative_to(cfg.root)}")
+    if path is not None:
+        typer.echo(f"Added {req_id} (draft) to {path.relative_to(cfg.root)}")
 
 
 def _from_slots(
@@ -415,6 +506,53 @@ def _from_slots(
     return build(" ".join(subject.split()), _clean(response, "shall"), clauses)
 
 
+# ---------------------------------------------------------------- edit
+
+
+@app.command()
+def edit(
+    req_id: Annotated[str, typer.Argument(metavar="ID", help="The requirement to change.")],
+    text: Annotated[str, typer.Option(help="The new sentence, complete.")],
+    as_json: _Json = False,
+) -> None:
+    """Replace a requirement's sentence. The ID, source and notes are kept.
+
+    Written only if the sentence has no errors. An approved requirement goes
+    back to draft, to be approved again. A deprecated one is not changed.
+    """
+    cfg = _load()
+    e = reqs.edit(cfg, req_id, text)
+    code = 1 if e.problem else 0
+    if as_json:
+        out = {
+            "id": e.id,
+            "file": e.file,
+            "written": e.written,
+            "before": e.before,
+            "text": e.text,
+            "pattern": e.pattern,
+            "status_before": e.status_before,
+            "status": e.status,
+            "valid": not any(f.severity == ERROR for f in e.findings),
+            "findings": [f.to_dict() for f in e.findings],
+        }
+        if e.problem:
+            out["problem"] = e.problem
+        raise _emit(out, code)
+    typer.echo(e.text)
+    typer.echo(f"  pattern: {e.pattern or 'not EARS'}")
+    for f in e.findings:
+        typer.echo(_finding_line(f))
+    if e.problem:
+        typer.echo(f"{e.id}: {e.problem}", err=True)
+        raise typer.Exit(code)
+    if not e.written:
+        typer.echo(f"{e.id} already says this; nothing written.")
+        return
+    back = " (approved -> draft: approve it again)" if e.status != e.status_before else ""
+    typer.echo(f"Updated {e.id} in {e.file}{back}")
+
+
 # ---------------------------------------------------------------- import
 
 
@@ -424,6 +562,7 @@ def import_(
         Path | None,
         typer.Argument(help="JSON file with one issue or a list. Omit or '-' for standard input."),
     ] = None,
+    as_json: _Json = False,
 ) -> None:
     """Store snapshots of tracker issues, and flag requirements whose issue changed.
 
@@ -437,12 +576,30 @@ def import_(
         items = [tickets.normalize(r) for r in tickets.parse_payload(raw)]
         for t in items:
             t.provider = tickets.provider_for(cfg, t.identifier)
-        _print_stored(cfg, ticket_service.store_all(cfg, items))
-    except (tickets.TicketError, OSError) as e:
-        raise _fail(str(e)) from e
+        stored = ticket_service.store_all(cfg, items)
+    except tickets.TicketError as e:
+        raise _fail(str(e), e.code) from e
+    except OSError as e:
+        raise _fail(str(e), NOT_FOUND) from e
+    _print_stored(cfg, stored, as_json)
 
 
-def _print_stored(cfg: config.Config, results: list[ticket_service.Stored]) -> None:
+def _print_stored(
+    cfg: config.Config, results: list[ticket_service.Stored], as_json: bool = False
+) -> None:
+    if as_json:
+        rows = [
+            {
+                "id": r.ticket.identifier,
+                "provider": r.ticket.provider,
+                "title": r.ticket.title,
+                "outcome": r.outcome,
+                "source_changed": r.stale,
+                "diff": r.diff,
+            }
+            for r in results
+        ]
+        raise _emit({"tickets": rows})
     for r in results:
         typer.echo(f"{r.ticket.identifier}  {r.outcome:<9}  {r.ticket.title}")
         if r.stale:
@@ -463,6 +620,7 @@ def fetch(
     children: Annotated[
         bool, typer.Option("--children", help="Also fetch sub-tickets, recursively.")
     ] = False,
+    as_json: _Json = False,
 ) -> None:
     """Read tickets from Linear or GitHub and store them, as `import` does.
 
@@ -471,11 +629,12 @@ def fetch(
     """
     cfg = _load()
     try:
-        _print_stored(cfg, ticket_service.fetch(cfg, refs, children=children))
+        stored = ticket_service.fetch(cfg, refs, children=children)
     except tickets.TicketError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), e.code) from e
     except ProviderError as e:
         raise _provider_fail(e) from e
+    _print_stored(cfg, stored, as_json)
 
 
 def _indent(text: str, by: int) -> str:
@@ -503,14 +662,14 @@ def trace(
             help="After reviewing a changed issue, record its current content as the baseline.",
         ),
     ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Show the link between requirements and their source ticket, and any drift."""
     cfg = _load()
     try:
         t = reqs.trace(cfg, ident, reviewed=reviewed)
     except reqs.NotFoundError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), NOT_FOUND) from e
     snap, issue, links, marked = t.ticket, t.key, t.links, t.marked
 
     if as_json:
@@ -527,10 +686,7 @@ def trace(
                     "parent": snap.parent,
                     "children": snap.children,
                 }
-        typer.echo(
-            json.dumps({"issue": issue_data, "requirements": links, "reviewed": marked}, indent=2)
-        )
-        return
+        raise _emit({"issue": issue_data, "requirements": links, "reviewed": marked})
 
     if snap:
         state = f"  [{snap.state}]" if snap.state else ""
@@ -571,7 +727,7 @@ def list_(
     component: Annotated[
         str | None, typer.Option("--component", "-c", help="Only this component folder.")
     ] = None,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """List requirements grouped by component, feature, pattern, status or source issue."""
     cfg = _load()
@@ -581,8 +737,7 @@ def list_(
 
     if as_json:
         out = [{"name": name, "requirements": rows} for name, rows in groups.items()]
-        typer.echo(json.dumps({"by": by, "groups": out}, indent=2))
-        return
+        raise _emit({"by": by, "groups": out})
     if not groups:
         typer.echo("No requirements.")
     for name, rows in groups.items():
@@ -599,18 +754,24 @@ def list_(
 # ---------------------------------------------------------------- approve / deprecate
 
 
-def _set_status(ids: list[str], status: str) -> None:
-    failed = False
-    for c in reqs.set_status(_load(), ids, status):
+def _status_rows(cfg: config.Config, ids: list[str], status: str) -> list[dict]:
+    rows = []
+    for c in reqs.set_status(cfg, ids, status):
+        row: dict = {"id": c.id, "before": c.before, "status": None if c.problem else status}
         if c.problem:
-            typer.echo(f"{c.id}: {c.problem}", err=True)
-            for f in c.errors:
-                typer.echo(_finding_line(f), err=True)
-            failed = True
+            row |= {"problem": c.problem, "errors": [f.to_dict() for f in c.errors]}
+        rows.append(row)
+    return rows
+
+
+def _print_status_rows(rows: list[dict]) -> None:
+    for row in rows:
+        if "problem" in row:
+            typer.echo(f"{row['id']}: {row['problem']}", err=True)
+            for f in row["errors"]:
+                typer.echo(f"  {f['severity']:<7}  {f['rule']:<20} {f['message']}", err=True)
         else:
-            typer.echo(f"{c.id}: {c.before or 'no status'} -> {status}")
-    if failed:
-        raise typer.Exit(1)
+            typer.echo(f"{row['id']}: {row['before'] or 'no status'} -> {row['status']}")
 
 
 @app.command()
@@ -620,6 +781,7 @@ def approve(
         list[str] | None,
         typer.Option(help="With a .feature file: only this scenario. Repeat for several."),
     ] = None,
+    as_json: _Json = False,
 ) -> None:
     """Approve requirements, or the draft scenarios of a .feature file.
 
@@ -630,33 +792,43 @@ def approve(
     req_ids = [i for i in ids if not i.endswith(".feature")]
     if scenario and not feature_files:
         raise _fail("--scenario needs a .feature file")
-    failed = False
+    cfg = _load()
+    files = []
     if feature_files:
         from .services import scenarios
 
-        cfg = _load()
         for path in feature_files:
             result = scenarios.approve(cfg, Path(path), scenario)
-            for name in result.approved:
-                typer.echo(f"{path}: '{name}' draft -> approved")
-            for problem in result.problems:
-                typer.echo(f"{path}: {problem}", err=True)
-            if not result.approved and not result.problems:
-                typer.echo(f"{path}: no draft scenarios")
-            failed = failed or bool(result.problems)
-    if req_ids:
-        try:
-            _set_status(req_ids, "approved")
-        except typer.Exit:
-            failed = True
+            files.append({"file": path, "approved": result.approved, "problems": result.problems})
+    rows = _status_rows(cfg, req_ids, "approved") if req_ids else []
+    failed = any(f["problems"] for f in files) or any("problem" in r for r in rows)
+    if as_json:
+        raise _emit({"requirements": rows, "feature_files": files}, 1 if failed else 0)
+    for f in files:
+        for name in f["approved"]:
+            typer.echo(f"{f['file']}: '{name}' draft -> approved")
+        for problem in f["problems"]:
+            typer.echo(f"{f['file']}: {problem}", err=True)
+        if not f["approved"] and not f["problems"]:
+            typer.echo(f"{f['file']}: no draft scenarios")
+    _print_status_rows(rows)
     if failed:
         raise typer.Exit(1)
 
 
 @app.command()
-def deprecate(ids: Annotated[list[str], typer.Argument(metavar="ID...")]) -> None:
+def deprecate(
+    ids: Annotated[list[str], typer.Argument(metavar="ID...")],
+    as_json: _Json = False,
+) -> None:
     """Mark requirements as deprecated."""
-    _set_status(ids, "deprecated")
+    rows = _status_rows(_load(), ids, "deprecated")
+    failed = any("problem" in r for r in rows)
+    if as_json:
+        raise _emit({"requirements": rows}, 1 if failed else 0)
+    _print_status_rows(rows)
+    if failed:
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------- move / add-component
@@ -667,6 +839,7 @@ def move(
     ids: Annotated[list[str], typer.Argument(metavar="ID...")],
     component: Annotated[str, typer.Option("--component", "-c", help="Target component folder.")],
     feature: Annotated[str, typer.Option("--feature", "-f", help="Target feature file name.")],
+    as_json: _Json = False,
 ) -> None:
     """Move requirements to another feature file. IDs, metadata and notes are kept."""
     cfg = _load()
@@ -674,22 +847,33 @@ def move(
         folders = ", ".join(c.folder for c in cfg.components)
         raise _fail(f"unknown component '{component}'; declared: {folders}")
     feature = _feature_name(feature)
-    failed = False
+    rows = []
     for req_id in ids:
         matches = [e for e in store.load_all(cfg)[0] if e.id == req_id]
         if len(matches) != 1:
             problem = "not found" if not matches else "used by more than one requirement"
-            typer.echo(f"{req_id}: {problem}", err=True)
-            failed = True
+            rows.append({"id": req_id, "problem": problem})
             continue
         origin = matches[0].file
         target = store.move_entry(cfg, matches[0], component, feature)
-        if target.resolve() == origin.resolve():
-            typer.echo(f"{req_id}: already in {target.relative_to(cfg.root)}")
+        rows.append(
+            {
+                "id": req_id,
+                "from": str(origin.relative_to(cfg.root)),
+                "to": str(target.relative_to(cfg.root)),
+                "moved": target.resolve() != origin.resolve(),
+            }
+        )
+    failed = any("problem" in r for r in rows)
+    if as_json:
+        raise _emit({"requirements": rows}, 1 if failed else 0)
+    for r in rows:
+        if "problem" in r:
+            typer.echo(f"{r['id']}: {r['problem']}", err=True)
+        elif r["moved"]:
+            typer.echo(f"{r['id']}: {r['from']} -> {r['to']}")
         else:
-            typer.echo(
-                f"{req_id}: {origin.relative_to(cfg.root)} -> {target.relative_to(cfg.root)}"
-            )
+            typer.echo(f"{r['id']}: already in {r['to']}")
     if failed:
         raise typer.Exit(1)
 
@@ -697,6 +881,7 @@ def move(
 @app.command("add-component")
 def add_component(
     spec: Annotated[str, typer.Argument(metavar="FOLDER:PREFIX:SUBJECT")],
+    as_json: _Json = False,
 ) -> None:
     """Declare a new component in earsie.toml, e.g. "mobile-app:MOB:the mobile app"."""
     cfg = _load()
@@ -711,9 +896,16 @@ def add_component(
     try:
         config.add_component(cfg.root, comp)
     except config.ConfigError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), CONFIG) from e
     (cfg.requirements_dir / comp.folder).mkdir(parents=True, exist_ok=True)
+    if as_json:
+        raise _emit({"component": _component_dict(comp)})
     typer.echo(f"Added component {comp.folder} ({comp.prefix}, '{comp.subjects[0]}')")
+
+
+def _component_dict(c: config.Component) -> dict:
+    return {"folder": c.folder, "prefix": c.prefix, "subjects": list(c.subjects),
+            "repos": list(c.repos)}  # fmt: skip
 
 
 # ---------------------------------------------------------------- export
@@ -730,7 +922,7 @@ def export(
             "replaced or added, ready to save back to the tracker.",
         ),
     ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Print the approved requirements of an issue as Markdown for the tracker.
 
@@ -741,10 +933,9 @@ def export(
     ex = reqs.export(cfg, issue)
     if not ex.approved:
         hint = f" ({ex.drafts} still draft; approve them first)" if ex.drafts else ""
-        typer.echo(f"error: no approved requirements are derived from {issue}{hint}", err=True)
-        raise typer.Exit(1)
+        raise _fail(f"no approved requirements are derived from {issue}{hint}", REFUSED)
     if description and ex.ticket is None:
-        raise _fail(f"no snapshot for {issue}; fetch or import the ticket first")
+        raise _fail(f"no snapshot for {issue}; fetch or import the ticket first", NOT_FOUND)
     if ex.stale:
         typer.echo(
             f"warning: the issue changed after these were written: {', '.join(ex.stale)}. "
@@ -760,7 +951,7 @@ def export(
             "description": full,
             "source_changed": ex.stale,
         }
-        typer.echo(json.dumps(out, indent=2))
+        raise _emit(out)
     else:
         typer.echo(full if description else ex.section, nl=False)
 
@@ -775,7 +966,7 @@ def publish(
     allow_incomplete: Annotated[
         bool, typer.Option("--allow-incomplete", help="Publish even if the policy is not met.")
     ] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Write the approved requirements (and scenarios) into the ticket's description.
 
@@ -792,7 +983,7 @@ def publish(
         if yes and not p.blocked and not p.unchanged:
             written, warnings = pub.apply(cfg, p)
     except tickets.TicketError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), e.code) from e
     except ProviderError as e:
         raise _provider_fail(e) from e
 
@@ -808,8 +999,7 @@ def publish(
             "written": written is not None,
             "warnings": warnings,
         }
-        typer.echo(json.dumps(out, indent=2))
-        raise typer.Exit(1 if p.blocked else 0)
+        raise _emit(out, 1 if p.blocked else 0)
 
     for reason in p.blocked:
         typer.echo(f"blocked: {reason}", err=True)
@@ -838,14 +1028,14 @@ def _need(need: str, have: str) -> str:
 def status(
     ref: Annotated[str, typer.Argument(metavar="TICKET", help="ENG-123, BGH-7 or LOC-3.")],
     tree: Annotated[bool, typer.Option("--tree", help="Include sub-tickets, recursively.")] = False,
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Show a ticket's policy, why it applies, and what is still missing."""
     cfg = _load()
     try:
         rows = ticket_service.status(cfg, ticket_service.resolve_key(cfg, ref), tree=tree)
     except tickets.TicketError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), e.code) from e
 
     if as_json:
         out = []
@@ -872,8 +1062,7 @@ def status(
                     "findings": [f.to_dict() for f in c.findings],
                 }
             out.append(item)
-        typer.echo(json.dumps({"tickets": out}, indent=2))
-        return
+        raise _emit({"tickets": out})
 
     for row in rows:
         pad = "  " * row.depth
@@ -898,10 +1087,134 @@ def status(
             typer.echo(f"{pad}  {f.severity}  {f.rule}  {f.message}")
 
 
+# ---------------------------------------------------------------- scenarios
+
+scenario_app = typer.Typer(
+    help="Add and change Gherkin scenarios, always as drafts.", no_args_is_help=True
+)
+app.add_typer(scenario_app, name="scenario")
+
+_TextOption = Annotated[
+    str | None, typer.Option("--text", help="The scenarios, in Gherkin, as one argument.")
+]
+_InputOption = Annotated[
+    Path | None, typer.Option("--input", help="Read the scenarios from a file; '-' is stdin.")
+]
+
+
+def _gherkin_text(text: str | None, source: Path | None) -> str:
+    if (text is None) == (source is None):
+        raise _fail("give the scenarios with --text or --input (not both)")
+    if text is not None:
+        return text
+    if str(source) == "-":
+        return sys.stdin.read()
+    try:
+        return source.read_text(encoding="utf-8")
+    except OSError as e:
+        raise _fail(str(e), NOT_FOUND) from e
+
+
+def _print_written(w, as_json: bool, verb: str) -> None:
+    code = 0 if w.valid else 1
+    if as_json:
+        out = {
+            "written": w.written,
+            "file": w.file,
+            "created_file": w.created_file,
+            "valid": w.valid,
+            "scenarios": [s.to_dict() for s in w.scenarios],
+            "problems": [{"line": line, **f.to_dict()} for line, f in w.problems],
+        }
+        if w.status_before is not None:
+            out["status_before"] = w.status_before
+        raise _emit(out, code)
+    where = "" if w.written else "(text) "
+    for line, f in w.problems:
+        typer.echo(f"{where}line {line}", err=True)
+        typer.echo(_finding_line(f), err=True)
+    for s in w.scenarios:
+        if s.findings:
+            typer.echo(f"{where}line {s.line}  Scenario: {s.name}", err=not w.valid)
+            for f in s.findings:
+                typer.echo(_finding_line(f), err=not w.valid)
+    if not w.valid:
+        typer.echo("Nothing written: fix the errors above.", err=True)
+        raise typer.Exit(code)
+    if not w.written:
+        typer.echo(f"{w.file} already has this scenario; nothing written.")
+        return
+    created = "  (new file)" if w.created_file else ""
+    for s in w.scenarios:
+        typer.echo(f"{verb} '{s.name}' (draft) at {w.file}:{s.line}{created}")
+    if w.status_before == "approved":
+        typer.echo("It was approved; approve it again once reviewed.")
+
+
+@scenario_app.command("add")
+def scenario_add(
+    text: _TextOption = None,
+    source: _InputOption = None,
+    as_json: _Json = False,
+) -> None:
+    """Add scenarios to the .feature file beside the requirements they test.
+
+    Give one or more Scenario or Scenario Outline blocks, each tagged with the
+    IDs of the requirements it tests (@ENG-123.1). They are written as given,
+    tagged @draft, and only if nothing has an error. The file is created,
+    named after the requirements' file, if it does not exist.
+    """
+    from .services import scenarios
+
+    cfg = _load()
+    _print_written(scenarios.add(cfg, _gherkin_text(text, source)), as_json, "Added")
+
+
+@scenario_app.command("edit")
+def scenario_edit(
+    file: Annotated[Path, typer.Argument(help="The .feature file.")],
+    name: Annotated[str, typer.Argument(help="The name of the scenario to replace.")],
+    text: _TextOption = None,
+    source: _InputOption = None,
+    as_json: _Json = False,
+) -> None:
+    """Replace one scenario with the one given. The rest of the file is kept.
+
+    The new scenario is a draft: an approved one must be approved again.
+    Written only if it has no errors.
+    """
+    from .services import scenarios
+
+    cfg = _load()
+    _print_written(
+        scenarios.edit(cfg, file, name, _gherkin_text(text, source)), as_json, "Replaced with"
+    )
+
+
 # ---------------------------------------------------------------- tickets
 
-ticket_app = typer.Typer(help="Create, relate and list tickets.", no_args_is_help=True)
+ticket_app = typer.Typer(help="Show, create, relate and list tickets.", no_args_is_help=True)
 app.add_typer(ticket_app, name="ticket")
+
+
+def _ticket_dict(t) -> dict:
+    return {
+        "id": t.identifier,
+        "provider": t.provider,
+        "title": t.title,
+        "description": t.description,
+        "state": t.state,
+        "labels": t.labels,
+        "kind": t.kind,
+        "url": t.url,
+        "external_id": t.external_id,
+        "parent": t.parent,
+        "children": t.children,
+        "project": t.project,
+        "updated_at": t.updated_at,
+        "fetched_at": t.fetched_at,
+        "hash": t.short_hash,
+    }
 
 
 def _description(text: str | None, file: Path | None) -> str:
@@ -911,8 +1224,48 @@ def _description(text: str | None, file: Path | None) -> str:
         try:
             return file.read_text(encoding="utf-8")
         except OSError as e:
-            raise _fail(str(e)) from e
+            raise _fail(str(e), NOT_FOUND) from e
     return text or ""
+
+
+@ticket_app.command("show")
+def ticket_show(
+    ref: Annotated[str, typer.Argument(metavar="TICKET", help="ENG-123, BGH-7 or LOC-3.")],
+    as_json: _Json = False,
+) -> None:
+    """Show a stored ticket: its description, labels, relations, policy and requirements.
+
+    Shows what was last fetched; run 'earsie fetch' first for the tracker's latest.
+    """
+    cfg = _load()
+    key = ticket_service.resolve_key(cfg, ref)
+    t = tickets.load(cfg, key)
+    if t is None:
+        hint = "" if tickets.provider_for(cfg, key) == "local" else "; fetch it first"
+        raise _fail(f"no stored ticket {key}{hint}", NOT_FOUND)
+    chosen, reason = ticket_service.policy_for(cfg, t)
+    derived = [{"id": e.id, "status": e.meta.get("status")} for e in reqs.derived_from(cfg, key)]
+    if as_json:
+        policy = {"name": chosen.name, "ears": chosen.ears, "gherkin": chosen.gherkin,
+                  "reason": reason}  # fmt: skip
+        raise _emit({"ticket": _ticket_dict(t), "policy": policy, "requirements": derived})
+    state = f"  [{t.state}]" if t.state else ""
+    typer.echo(f"{t.identifier}  {t.title}{state}")
+    if t.url:
+        typer.echo(f"  {t.url}")
+    if t.labels:
+        typer.echo(f"  labels    {', '.join(t.labels)}")
+    if t.parent:
+        typer.echo(f"  parent    {t.parent}")
+    if t.children:
+        typer.echo(f"  children  {', '.join(t.children)}")
+    typer.echo(f"  policy    {chosen.name}  ({reason})")
+    if derived:
+        listed = ", ".join(f"{r['id']} ({r['status'] or 'no status'})" for r in derived)
+        typer.echo(f"  requirements  {listed}")
+    typer.echo(f"  snapshot  {t.short_hash}, fetched {t.fetched_at}")
+    typer.echo("")
+    typer.echo(t.description or "(no description)")
 
 
 @ticket_app.command("create")
@@ -928,6 +1281,7 @@ def ticket_create(
     repo: Annotated[str | None, typer.Option(help="GitHub repo, owner/name.")] = None,
     label: Annotated[list[str] | None, typer.Option(help="Label. Repeat for several.")] = None,
     yes: Annotated[bool, typer.Option("--yes", help="Create it in the tracker.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Create a ticket. In Linear or GitHub only with --yes; without it, show what is sent."""
     from . import providers
@@ -940,6 +1294,10 @@ def ticket_create(
     body = _description(description, description_file)
     scope = team or repo
     if provider != "local" and not yes:
+        if as_json:
+            planned = {"provider": provider, "scope": scope, "title": title, "parent": parent,
+                       "labels": label or [], "description": body}  # fmt: skip
+            raise _emit({"created": False, "would_create": planned})
         typer.echo(f"Would create in {provider}{f' ({scope})' if scope else ''}:")
         typer.echo(f"  title: {title}")
         if parent:
@@ -952,9 +1310,11 @@ def ticket_create(
     try:
         t = ticket_service.create(cfg, provider, title, body, scope, parent, label)
     except tickets.TicketError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), e.code) from e
     except ProviderError as e:
         raise _provider_fail(e) from e
+    if as_json:
+        raise _emit({"created": True, "ticket": _ticket_dict(t)})
     where = f"  {t.url}" if t.url else ""
     typer.echo(f"Created {t.identifier}  {t.title}{where}")
 
@@ -967,20 +1327,26 @@ def ticket_link(
         bool, typer.Option("--replace", help="Replace a parent the ticket already has.")
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Change it in the tracker.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """Make TICKET a sub-ticket of --parent. In Linear or GitHub, only with --yes."""
     cfg = _load()
     try:
         key = ticket_service.resolve_key(cfg, child)
-        if tickets.provider_for(cfg, key) != "local" and not yes:
-            typer.echo(f"Would make {key} a sub-ticket of {parent}. Run again with --yes.")
-            return
-        ticket_service.link(cfg, child, parent, replace)
+        parent_key = ticket_service.resolve_key(cfg, parent)
+        linked = tickets.provider_for(cfg, key) == "local" or yes
+        if linked:
+            ticket_service.link(cfg, child, parent, replace)
     except tickets.TicketError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), e.code) from e
     except ProviderError as e:
         raise _provider_fail(e) from e
-    typer.echo(f"{key} is now a sub-ticket of {ticket_service.resolve_key(cfg, parent)}")
+    if as_json:
+        raise _emit({"ticket": key, "parent": parent_key, "linked": linked})
+    if not linked:
+        typer.echo(f"Would make {key} a sub-ticket of {parent_key}. Run again with --yes.")
+    else:
+        typer.echo(f"{key} is now a sub-ticket of {parent_key}")
 
 
 @ticket_app.command("edit")
@@ -990,6 +1356,7 @@ def ticket_edit(
     description: Annotated[str | None, typer.Option(help="New description.")] = None,
     description_file: Annotated[Path | None, typer.Option(help="Read it from a file.")] = None,
     label: Annotated[list[str] | None, typer.Option(help="Replace the labels.")] = None,
+    as_json: _Json = False,
 ) -> None:
     """Edit a local ticket. Tickets in a tracker are edited there."""
     cfg = _load()
@@ -1007,9 +1374,11 @@ def ticket_edit(
         outcome, t = Local(cfg).edit(key, title, body, label)
         stale = [e.id for e in reqs.derived_from(cfg, key) if not t.hash.startswith(e.source[1])]
     except tickets.TicketError as e:
-        raise _fail(str(e)) from e
+        raise _fail(str(e), e.code) from e
     except ProviderError as e:
         raise _provider_fail(e) from e
+    if as_json:
+        raise _emit({"ticket": _ticket_dict(t), "outcome": outcome, "source_changed": stale})
     typer.echo(f"{t.identifier}  {outcome}  {t.title}")
     if stale:
         typer.echo(f"  source changed, review needed: {', '.join(stale)}")
@@ -1017,7 +1386,7 @@ def ticket_edit(
 
 @ticket_app.command("list")
 def ticket_list(
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """List stored tickets with their policy and parent."""
     cfg = _load()
@@ -1036,8 +1405,7 @@ def ticket_list(
             }
         )
     if as_json:
-        typer.echo(json.dumps({"tickets": rows}, indent=2))
-        return
+        raise _emit({"tickets": rows})
     if not rows:
         typer.echo("No tickets stored.")
     width = max((len(r["id"]) for r in rows), default=0)
@@ -1051,7 +1419,7 @@ def ticket_list(
 @app.command()
 def projects(
     provider: Annotated[str, typer.Argument(help="linear or github.")],
-    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    as_json: _Json = False,
 ) -> None:
     """List the teams and projects (Linear) or repositories (GitHub) the credentials can see."""
     from . import providers
@@ -1062,11 +1430,63 @@ def projects(
     except ProviderError as e:
         raise _provider_fail(e) from e
     if as_json:
-        typer.echo(json.dumps({"provider": provider, "projects": items}, indent=2))
-        return
+        raise _emit({"provider": provider, "projects": items})
     for item in items:
         key = f"{item['key']:<10}" if item.get("key") else " " * 10
         typer.echo(f"{key}  {item.get('kind', ''):<8}  {item['name']}")
+
+
+# ---------------------------------------------------------------- config
+
+
+@app.command("config")
+def config_(
+    as_json: _Json = False,
+) -> None:
+    """Show the settings earsie reads from earsie.toml, after checking them.
+
+    Exits with 2 if earsie.toml has an error. Credentials are never shown:
+    they come from the environment.
+    """
+    cfg = _load()
+    github = [{"repo": repo, "key": key} for key, repo in cfg.github_repos.items()]
+    data = {
+        "root": str(cfg.root),
+        "file": str(cfg.root / config.CONFIG_NAME),
+        "format": config.FORMAT,
+        "product": {"name": cfg.product, "subjects": list(cfg.product_subjects)},
+        "sources_dir": str(cfg.sources_dir),
+        "components": [_component_dict(c) for c in cfg.components],
+        "policies": {n: {"ears": p.ears, "gherkin": p.gherkin} for n, p in cfg.policies.items()},
+        "policy_rules": [{"match": r.match, "policy": r.policy} for r in cfg.policy_rules],
+        "default_policy": cfg.default_policy,
+        "ticket_policies": cfg.ticket_policies,
+        "rules": cfg.rule_severity,
+        "vague_terms": {"extra": list(cfg.vague_extra), "ignore": list(cfg.vague_ignore)},
+        "local_key": cfg.local_key,
+        "providers": {"linear": {"teams": list(cfg.linear_teams)}, "github": {"repos": github}},
+    }
+    if as_json:
+        raise _emit({"config": data})
+    typer.echo(f"{data['file']}  (format {data['format']})")
+    typer.echo(f"product      {cfg.product}  subjects: {', '.join(cfg.product_subjects) or '-'}")
+    typer.echo(f"sources_dir  {cfg.sources_dir}")
+    for c in cfg.components:
+        typer.echo(f"component    {c.folder}  {c.prefix}  {' | '.join(c.subjects)}")
+    for name, p in cfg.policies.items():
+        default = "  (default)" if name == cfg.default_policy else ""
+        typer.echo(f"policy       {name}  EARS {p.ears}, Gherkin {p.gherkin}{default}")
+    for r in cfg.policy_rules:
+        typer.echo(f"policy rule  {json.dumps(r.match)} -> {r.policy}")
+    for key, name in cfg.ticket_policies.items():
+        typer.echo(f"ticket       {key} -> {name}")
+    for rule, severity in sorted(cfg.rule_severity.items()):
+        typer.echo(f"rule         {rule} = {severity}")
+    if cfg.linear_teams:
+        typer.echo(f"linear       teams: {', '.join(cfg.linear_teams)}")
+    for g in github:
+        typer.echo(f"github       {g['repo']} -> {g['key']}")
+    typer.echo(f"local        tickets {cfg.local_key}-<n>")
 
 
 assert set(PATTERNS) == set(_SLOT_PROMPTS)

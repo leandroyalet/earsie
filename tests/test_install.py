@@ -52,7 +52,7 @@ def test_install_into_a_project(tmp_path, monkeypatch):
 
 def checks(*args):
     r = run("doctor", "--json", *args)
-    return r.exit_code, {c["name"]: c for c in json.loads(r.output)}
+    return r.exit_code, {c["name"]: c for c in json.loads(r.stdout)["checks"]}
 
 
 def test_doctor_outside_a_repo(tmp_path, monkeypatch):

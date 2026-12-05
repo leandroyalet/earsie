@@ -31,6 +31,16 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
       placeholders per Examples, Examples tags, ticket keys as plain tags
       [test_review_fixes]
 
+## 0.3 (agent interface)
+
+- [x] Agent interface: one JSON contract (`success`, `error.code`, exit codes)
+      on every command but init and install; errors as JSON with `--json`;
+      `edit`, `ticket show`, `config`, `check <ID or ticket>`; `new --json`
+      never prompts; skill uses them; README reference [test_agent_cli]
+- [x] `scenario add` / `scenario edit`: Gherkin text in, checked, written as
+      given and tagged @draft beside its requirements; edit replaces one
+      scenario and keeps the file [test_scenario_commands]
+
 ## Not yet verified against the real services
 
 The fakes encode what the adapters send and expect. Each item needs one real run.

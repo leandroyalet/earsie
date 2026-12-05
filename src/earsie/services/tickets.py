@@ -90,7 +90,8 @@ def fetch(cfg: Config, refs: list[str], children: bool = False, limit: int = 500
     if [k for k in queue if k not in seen]:
         raise tickets.TicketError(
             f"more than {limit} tickets under {', '.join(refs)}; nothing was stored. "
-            "Fetch smaller parts of the tree"
+            "Fetch smaller parts of the tree",
+            "refused",
         )
     return store_all(cfg, fetched)
 
@@ -156,7 +157,7 @@ def status(cfg: Config, key: str, tree: bool = False) -> list[StatusRow]:
 
     visit(key, 0)
     if rows[0].ticket is None:
-        raise tickets.TicketError(f"no stored ticket {key}; fetch it first")
+        raise tickets.TicketError(f"no stored ticket {key}; fetch it first", "not_found")
     return rows
 
 

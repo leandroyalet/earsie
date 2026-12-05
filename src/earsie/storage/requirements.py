@@ -240,6 +240,21 @@ def set_meta(entry: Entry, key: str, value: str) -> None:
     entry.meta[key] = value
 
 
+def replace_text(entry: Entry, text: str) -> None:
+    """Put `text` in place of an entry's sentence. The heading, the metadata,
+    the notes and the rest of the file are kept as they are."""
+    lines, newline = read_lines(entry.file)
+    if entry.text_end:
+        start = entry.line  # the line after the heading, counted from 0
+        while start < entry.text_end and not lines[start].strip():
+            start += 1
+        lines[start : entry.text_end] = [text]
+    else:
+        follows = entry.line < len(lines) and lines[entry.line].strip()
+        lines[entry.line : entry.line] = [text, ""] if follows else [text]
+    write_lines(entry.file, lines, newline)
+
+
 def move_entry(cfg: Config, entry: Entry, folder: str, feature: str) -> Path:
     """Move an entry, with its metadata and notes, to another feature file. The ID is kept."""
     target = cfg.requirements_dir / folder / f"{feature}.md"

@@ -78,7 +78,10 @@ earsie new                 # guided: pick a pattern, fill the slots
 earsie new -c platform -f login --when "a user signs in" --response "record the sign-in time"
 earsie check               # everything; exit code 1 on any error
 earsie check requirements/billing-app --json
+earsie check PLAT-001      # one requirement and the scenarios tagged with it
+earsie check ENG-123       # a ticket: its requirements, their scenarios, its policy
 earsie check --text "The platform shall respond within 200 ms."
+earsie edit PLAT-001 --text "When a user signs in, the platform shall record the time."
 earsie list --by pattern   # or component, feature, status, source
 earsie approve PLAT-001    # refused for a requirement with errors
 earsie deprecate PLAT-003
@@ -87,6 +90,9 @@ earsie add-component "mobile-app:MOB:the mobile app"
 ```
 
 `new` writes a requirement only if it has no errors, and always as `draft`.
+`edit` replaces a requirement's sentence with the one you give, under the same
+rule; the ID, source and notes stay. An edited `approved` requirement goes back
+to `draft`, to be approved again, and a `deprecated` one is not edited.
 
 ## Gherkin scenarios (optional)
 
@@ -101,6 +107,26 @@ Feature: Refunds
     Given an order of 800 EUR
     When the customer asks for a full refund
     Then the refund waits for manager approval
+```
+
+Add them with `earsie scenario add`, from the text or from stdin. Each one
+must be tagged with a requirement that exists; it goes, tagged `@draft`, into
+the `.feature` file beside that requirement's `.md` file, which is created if
+needed. Nothing is written if anything has an error, and the scenario is
+written as given, only re-indented. `earsie scenario edit` replaces one
+scenario by name and keeps the rest of the file; an approved scenario becomes
+a draft again. `Feature`, `Background` and `Rule` lines are written by hand.
+
+```sh
+earsie scenario add --input - <<'EOF'
+@ENG-123.1
+Scenario: A refund over the limit waits for a manager
+  Given an order of 800 EUR
+  When the customer asks for a full refund
+  Then the refund waits for manager approval
+EOF
+earsie scenario edit requirements/billing-app/refunds.feature \
+  "A refund over the limit waits for a manager" --input new-scenario.txt
 ```
 
 `earsie check` checks their structure (a Feature, steps in Given/When/Then
@@ -150,6 +176,7 @@ redefined; define your own policy and set `default_policy` to it.
 
 ```sh
 earsie status ENG-100 --tree   # each ticket's policy, why, and what is missing
+earsie ticket show ENG-100     # a stored ticket: description, labels, relations, policy
 earsie ticket list             # stored tickets with policy and parent
 earsie ticket create local --title "Refunds" --description "..."
 earsie ticket create local --title "Manager approval" --parent LOC-1 --label acceptance
@@ -241,14 +268,131 @@ requirement was written (review it first), or when the policy is not met
 not change meanwhile; afterwards it fetches the ticket again and warns if the
 tracker reformatted the sections.
 
+## Configuration reference
+
+`earsie config` prints what earsie reads from `earsie.toml`, after checking it
+(`--json` for the whole of it). A mistake in the file stops every command with
+exit code 2 and a message naming the key.
+
+| Key | Meaning |
+|---|---|
+| `format` | The file format, `1`. A newer number is refused. |
+| `sources_dir` | Where ticket snapshots go: a path in the repo (committed with it) or outside it. |
+| `[product]` `name`, `subjects` | The product, and subject phrases any requirement may use. |
+| `[[components]]` `folder`, `prefix`, `subjects`, `repos` | A folder under `requirements/`, its ID prefix, the subjects allowed before `shall`, and the code repos it lives in (recorded only). |
+| `[policies.<name>]` `ears`, `gherkin` | `"required"`, `"optional"` or `"none"`. `default` and `none` are built in. |
+| `[[policy_rules]]` `match`, `policy` | The first rule whose `match` fits a ticket picks its policy. |
+| `default_policy` | The policy when no rule matches (`default`). |
+| `[tickets."<KEY>"]` `policy` | One ticket's policy, set by hand. |
+| `[rules]` | `<rule> = "off"`, `"warning"` or `"error"`, for the quality rules below. |
+| `[vague_terms]` `extra`, `ignore` | Words added to, or removed from, the `vague-term` list. |
+| `[providers.linear]` `teams` | Linear team keys; with one, `ticket create` needs no `--team`. |
+| `[providers.github]` `repos` | `{ repo = "owner/name", key = "BGH" }` for each repo whose issues are used. |
+| `[providers.local]` `key` | The key of local tickets (`LOC`). |
+
 ## With Claude Code
 
-`earsie install` puts a skill in `~/.claude/skills/earsie/`. It teaches Claude
-Code to fetch a ticket, check its policy, draft EARS requirements and Gherkin
-scenarios, check each one, and add them as drafts. Approving, marking changed
+`earsie install` puts a skill in `~/.claude/skills/earsie/`, for every
+project; `earsie install --project .` or `earsie init --skill` puts it in one
+project's `.claude/skills/earsie/` instead. Each leaves the rest of `.claude/`
+alone, replaces only a skill file earsie wrote, and keeps one you edited unless
+you pass `--force`. `earsie doctor` says which copy Claude Code uses.
+
+The skill teaches Claude Code when to use earsie and how: read the settings
+(`earsie config`), fetch the ticket and read it (`earsie ticket show`), see
+what its policy asks for (`earsie status`), draft requirements with
+`earsie new` and scenarios with `earsie scenario add`, check them, and report
+what is still open. The checks are earsie's: the skill never has Claude Code
+judge EARS or Gherkin by itself or write requirement files by hand. Approving, marking changed
 tickets as reviewed, and every change to a tracker stay with you: Claude Code
 shows you what `publish` or `ticket create` would send, and adds `--yes` only
 when you agree.
+
+A session, abridged. You ask: "Write the requirements for ENG-123 and publish
+them once I approve."
+
+```console
+$ earsie config --json            # components, subjects, policies
+$ earsie fetch ENG-123 --json
+{"success": true, "tickets": [{"id": "ENG-123", "outcome": "new", "source_changed": [], ...}]}
+$ earsie ticket show ENG-123 --json
+{"success": true, "ticket": {"description": "Refunds over 500 EUR need a manager...", ...},
+ "policy": {"name": "story", "ears": "required", "gherkin": "required", ...}, "requirements": []}
+$ earsie check --text "If a refund exceeds 500 EUR, then the billing app shall require manager approval." --json
+{"success": true, "valid": true, "requirements": [{"pattern": "unwanted-behaviour", "findings": []}], ...}
+$ earsie new -c billing-app -f refunds --source ENG-123 --text "If a refund ..." --json
+{"success": true, "written": true, "id": "ENG-123.1", "status": "draft", ...}
+```
+
+Claude Code then adds the scenario with `earsie scenario add`, tagged
+`@ENG-123.1` (earsie adds `@draft`), and stops:
+the drafts are yours to read. You run `earsie approve ENG-123.1` and
+`earsie approve requirements/billing-app/refunds.feature`, and ask it to
+publish:
+
+```console
+$ earsie check ENG-123 --json     # requirements, scenarios and policy: valid
+$ earsie publish ENG-123 --json   # the diff, "written": false; Claude Code shows it to you
+$ earsie publish ENG-123 --yes --json
+{"success": true, "written": true, "warnings": [], ...}
+```
+
+## JSON output and exit codes
+
+Every command except `init` and `install` takes `--json`. With it, stdout
+holds exactly one JSON object and nothing else; messages for people go to
+stderr.
+
+- `success` is `true` exactly when the exit code is 0.
+- A command that stops before it has a result says why under `error`:
+
+  ```json
+  {"success": false, "error": {"code": "not_found", "message": "no stored ticket ENG-9; fetch it first"}}
+  ```
+
+- Checks report `valid` and `findings`; each finding has `rule`, `severity`
+  (`error` or `warning`), `message` and `confidence` (`high` or `low`).
+  Findings are part of the result, never an `error`: a check with errors has
+  `"success": false`, `"valid": false` and exit code 1.
+- Field names are stable; new fields may be added.
+
+| Exit | `error.code` | Meaning |
+|---|---|---|
+| 0 | | Done. |
+| 1 | `refused`, `conflict`, or none (findings) | Errors found, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing. |
+| 2 | `usage`, `not_found`, `config`, `data` | A wrong request, something that does not exist, a mistake in `earsie.toml`, or a stored file that cannot be read. |
+| 3 | `tracker` | Linear or GitHub refused or could not be reached, or a credential is missing. |
+
+## Command reference
+
+| Command | What it does | Writes |
+|---|---|---|
+| `init` | Create `earsie.toml` and `requirements/`; `--skill`, `--update-skill` | repo |
+| `install` | Install or update the Claude Code skill | `~/.claude` or a project |
+| `doctor [--online]` | Check the installation, the repo and the credentials | |
+| `config` | Show the settings, after checking them | |
+| `check [PATH... \| ID...] [--text]` | Check requirements, scenarios and policies | |
+| `new` | Add a requirement as a draft | repo |
+| `edit ID --text` | Replace a requirement's sentence | repo |
+| `scenario add --text \| --input` | Add scenarios as drafts beside their requirements | repo |
+| `scenario edit FILE NAME` | Replace one scenario | repo |
+| `list [--by]` | List requirements, grouped | |
+| `trace ID [--reviewed]` | A requirement's ticket, scenarios and drift | repo, with `--reviewed` |
+| `approve ID... \| FILE.feature` | Approve requirements or scenarios | repo |
+| `deprecate ID...` | Mark requirements deprecated | repo |
+| `move ID... -c -f` | Move requirements to another feature file | repo |
+| `add-component` | Declare a component in `earsie.toml` | repo |
+| `fetch TICKET... [--children]` | Read tickets from Linear or GitHub and store them | snapshots |
+| `import [FILE]` | Store issue JSON from elsewhere | snapshots |
+| `status TICKET [--tree]` | A ticket's policy and what it still needs | |
+| `ticket show TICKET` | A stored ticket, description included | |
+| `ticket list` | Stored tickets with their policy | |
+| `ticket create PROVIDER` | Create a ticket | tracker, with `--yes` |
+| `ticket link TICKET --parent` | Make a ticket a sub-ticket | tracker, with `--yes` |
+| `ticket edit TICKET` | Edit a local ticket | repo |
+| `projects PROVIDER` | Teams and projects, or repositories, the credentials see | |
+| `export TICKET` | The sections `publish` would write | |
+| `publish TICKET` | Write them into the ticket's description | tracker, with `--yes` |
 
 ## What is checked
 
@@ -285,8 +429,19 @@ under `[rules]` in `earsie.toml`):
 `joined-response` (action detection), `passive-voice` and `misplaced-clause`
 are word-pattern heuristics and are reported as low confidence.
 
-Exit codes: 0 ok, 1 findings or refused, 2 usage or configuration, 3 tracker
-or network.
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `No earsie.toml found in ...` | Not inside a requirements repo. `cd` into it, or `earsie init`. |
+| `no stored ticket ENG-9; fetch it first` | Run `earsie fetch ENG-9`. Local tickets need no fetch. |
+| Exit 3, `LINEAR_API_KEY is not set` | Export the key in the shell that runs earsie (or Claude Code). |
+| Exit 3 on GitHub | Set `GITHUB_TOKEN` or `GH_TOKEN`, or run `gh auth login`; `earsie doctor --online` checks it. |
+| `repo 'x/y' has no key in earsie.toml` | Add it under `[providers.github] repos` with a short key. |
+| `SOURCE CHANGED, review needed` | The ticket changed after the requirement was written. Read `earsie trace <ID>`, edit if needed, then `earsie trace <ID> --reviewed`. |
+| `publish` says `blocked:` | Each line names the reason: drafts to approve, a changed ticket to review, or an unmet policy. |
+| Claude Code ignores the skill, or uses an old one | `earsie doctor` shows which copy it uses; `earsie install` updates yours. |
+| `Left ... as it is` from `install` | You edited the skill file; `--force` replaces it. |
 
 ## Development
 

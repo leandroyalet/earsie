@@ -28,6 +28,7 @@ _HEADER = re.compile(
     r"^(Feature|Rule|Background|Scenario Outline|Scenario Template|Scenario|Example|"
     r"Examples|Scenarios):\s*(.*)$"
 )
+HEADER_RE = _HEADER
 _STEP = re.compile(r"^(Given|When|Then|And|But|\*)(?:\s+(.*))?$")
 _LANGUAGE = re.compile(r"^#\s*language\s*:\s*(\S+)", re.I)
 _PLACEHOLDER = re.compile(r"<([^<>]+)>")

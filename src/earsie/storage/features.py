@@ -48,3 +48,26 @@ def remove_draft_tags(path: Path, lines_with_tags: set[int]) -> None:
         else:
             del lines[n - 1]
     write_lines(path, lines, newline)
+
+
+def append_scenarios(path: Path, feature_title: str, block: list[str]) -> bool:
+    """Add scenario lines at the end of a feature file, after one blank line.
+    A missing file is created with a Feature line. True if it was created."""
+    if path.is_file():
+        lines, newline = read_lines(path)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        created = False
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines, newline, created = [f"Feature: {feature_title}"], "\n", True
+    write_lines(path, [*lines, "", *block, ""], newline)
+    return created
+
+
+def replace_lines(path: Path, start: int, end: int, block: list[str]) -> None:
+    """Put `block` in place of lines start..end (1-based, inclusive). Line
+    endings and every other line stay as they are."""
+    lines, newline = read_lines(path)
+    lines[start - 1 : end] = block
+    write_lines(path, lines, newline)
