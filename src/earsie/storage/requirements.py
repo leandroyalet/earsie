@@ -28,7 +28,6 @@ FEATURE_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _META = re.compile(r"^-\s+(status|source):\s*(.*?)\s*$")
 _APPROVED = re.compile(r"^approved\s*@\s*([0-9a-f]{7,64})$")
-_COUNTERS = Path(".earsie") / "ids.json"
 
 
 class StoreError(Exception):
@@ -184,8 +183,8 @@ def next_id(cfg: Config, key: str, derived: bool = False) -> str:
 
 
 def allocate(cfg: Config, counter: str, in_use: list[int]) -> int:
-    """The next number for a counter in .earsie/ids.json, above every number in use."""
-    counters_path = cfg.root / _COUNTERS
+    """The next number for a counter in ids.json, above every number in use."""
+    counters_path = cfg.state_dir / "ids.json"
     counters = {}
     if counters_path.is_file():
         try:

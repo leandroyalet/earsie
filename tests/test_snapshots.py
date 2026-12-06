@@ -1,21 +1,25 @@
-"""Snapshots: in the repo by default, reported when missing, quiet when unchanged."""
+"""Snapshots: in the workspace by default, reported when missing, quiet when unchanged."""
 
 import json
 
+import pytest
+
 from earsie.storage import config
-from tests.conftest import run
+from tests.conftest import run, workspace_root
 
 SENTENCE = "If a refund exceeds 500 EUR, then the billing app shall require manager approval."
 ISSUE = {"identifier": "ENG-1", "title": "Refunds", "description": "All refunds.",
          "updatedAt": "2026-12-01T00:00:00Z"}  # fmt: skip
 
 
-def test_init_keeps_snapshots_in_the_repo_by_default(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scope", ["user", "project"])
+def test_init_keeps_snapshots_in_the_workspace_by_default(tmp_path, monkeypatch, scope):
     monkeypatch.chdir(tmp_path)
-    r = run("init", "--name", "acme", "--component", "api:API:the API", input="\n")
+    r = run("init", "--scope", scope, "--name", "acme", "--component", "api:API:the API",
+            input="\n")  # fmt: skip
     assert r.exit_code == 0, r.output
-    cfg = config.load(tmp_path)
-    assert cfg.sources_dir == tmp_path / ".earsie" / "sources"
+    root = workspace_root()
+    assert config.load(root).sources_dir == root / "sources"
 
 
 def test_a_requirement_whose_ticket_has_no_snapshot_is_reported(repo):

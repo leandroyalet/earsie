@@ -133,7 +133,7 @@ def test_errors_carry_a_code_and_the_exit_code_of_its_kind(repo, tmp_path, monke
 
 def test_a_stored_ticket_that_cannot_be_read_is_a_data_error(repo):
     local_requirement()
-    (repo / ".earsie" / "tickets" / "LOC-1.json").write_text("{not json")
+    (repo / "tickets" / "LOC-1.json").write_text("{not json")
     r = run("ticket", "show", "LOC-1", "--json")
     assert (r.exit_code, data(r)["error"]["code"]) == (2, "data")
 

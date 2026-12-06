@@ -1,6 +1,6 @@
 [project]
 name = "earsie"
-version = "0.4.1"
+version = "0.5.0"
 description = "Validate, author and organize software requirements written in EARS"
 readme = "README.md"
 requires-python = ">=3.11"

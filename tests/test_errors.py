@@ -27,7 +27,7 @@ def test_version():
 )
 def test_a_hand_edited_ticket_with_wrong_types_is_a_data_error(repo, field, value):
     run("ticket", "create", "local", "--title", "Refunds", "--description", "All refunds.")
-    path = repo / ".earsie" / "tickets" / "LOC-1.json"
+    path = repo / "tickets" / "LOC-1.json"
     stored = json.loads(path.read_text())
     path.write_text(json.dumps({**stored, field: value}))
     for args in (["ticket", "list"], ["status", "LOC-1"], ["ticket", "show", "LOC-1"]):

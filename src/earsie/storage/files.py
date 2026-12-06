@@ -52,10 +52,14 @@ def write_text_atomic(path: Path, text: str) -> None:
     write_atomic(path, text.encode("utf-8"))
 
 
-def lock_path(root: Path) -> Path:
-    """One lock per working tree, the same for every process whatever its temp
-    directory (agents' sandboxes differ): in the git folder of the working tree,
-    where git never sees it, or in .earsie/ when the repo is not in git."""
+def lock_path(root: Path, state_dir: Path | None = None, git: bool = True) -> Path:
+    """One lock per workspace, the same for every process whatever its temp
+    directory (agents' sandboxes differ). A project workspace's is in the git
+    folder of its working tree, where git never sees it; a user workspace's
+    (git=False), or one not in git, is in its state directory."""
+    fallback = (state_dir or root / ".earsie") / "earsie.lock"
+    if not git:
+        return fallback
     for folder in (root, *root.parents):
         dot_git = folder / ".git"
         if dot_git.is_dir():
@@ -65,14 +69,16 @@ def lock_path(root: Path) -> Path:
             if text.startswith("gitdir:"):
                 gitdir = Path(text.removeprefix("gitdir:").strip())
                 return (gitdir if gitdir.is_absolute() else folder / gitdir) / "earsie.lock"
-    return root / ".earsie" / "earsie.lock"
+    return fallback
 
 
 @contextlib.contextmanager
-def repo_lock(root: Path, timeout: float | None = None) -> Iterator[None]:
-    """Hold the repo's lock; wait for another earsie command to finish first."""
+def repo_lock(
+    root: Path, timeout: float | None = None, state_dir: Path | None = None, git: bool = True
+) -> Iterator[None]:
+    """Hold the workspace's lock; wait for another earsie command to finish first."""
     timeout = LOCK_TIMEOUT if timeout is None else timeout
-    path = lock_path(root)
+    path = lock_path(root, state_dir, git)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as f:
         deadline = time.monotonic() + timeout

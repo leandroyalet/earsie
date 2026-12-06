@@ -84,6 +84,25 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
       `scenario remove`, `policy changed` on fetch, Typer below 1.0
       [test_repo_checks, test_scenario_commands, test_policies]
 
+## Workspaces: user scope by default (2026-12-06)
+
+- [x] A workspace is a directory with earsie.toml; format 2 keeps ids.json and
+      tickets/ in its root [test_workspaces]
+- [x] User scope by default: `<data dir>/workspaces/<name>/`, nothing written
+      to the repository; directories bound in `<config dir>/config.toml`
+- [x] Platform directories: XDG on Linux, Application Support on macOS (XDG
+      when set), AppData on Windows; no dependency
+- [x] `init --scope project` keeps the workspace in `<repo>/.earsie/`
+- [x] One workspace per command, never merged: --workspace / EARSIE_WORKSPACE,
+      then a project workspace above, then the deepest binding
+- [x] `workspace list|bind|unbind`; `config` shows scope, root, resolved_by
+- [x] The older layout still loads as a project workspace; doctor suggests
+      `migrate`, which previews, copies to user scope (repository untouched)
+      or moves into .earsie/
+- [x] The lock: a user workspace's in itself, a project's in its git folder
+- [x] Every test that uses a workspace runs in both scopes (conftest `repo`)
+- [x] No credential in any file in either scope
+
 ## Not yet verified against the real services
 
 The fakes encode what the adapters send and expect. Each item needs one real run.
@@ -116,8 +135,8 @@ The fakes encode what the adapters send and expect. Each item needs one real run
   `trace --reviewed`.
 - No comma is required between the last clause and the subject
   ("When a user signs in the platform shall ...").
-- The lock is advisory, one per working tree (in its git folder, or
-  `.earsie/` outside git): it orders earsie commands on one machine, not edits
+- The lock is advisory, one per workspace (a project's in its git folder,
+  a user's in the workspace): it orders earsie commands on one machine, not edits
   by hand, a `git pull`, or two clones of the same repo.
 - An approval hash covers the sentence (requirements) or the requirement tags,
   name, steps and Backgrounds (scenarios). Data a step refers to outside the

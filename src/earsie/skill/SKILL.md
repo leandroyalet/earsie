@@ -1,13 +1,15 @@
 ---
 name: earsie
-description: Write, check and organize EARS requirements and Gherkin scenarios in an earsie requirements repo, from Linear issues, GitHub issues or local tickets, with the `earsie` CLI. Use when asked to turn a ticket or free text into requirements or acceptance scenarios, to check or fix them, to see what a ticket still needs, to create or relate tickets, or to publish approved requirements to a ticket.
+description: Write, check and organize EARS requirements and Gherkin scenarios in an earsie workspace, from Linear issues, GitHub issues or local tickets, with the `earsie` CLI. Use when asked to turn a ticket or free text into requirements or acceptance scenarios, to check or fix them, to see what a ticket still needs, to create or relate tickets, or to publish approved requirements to a ticket.
 ---
 
 # Writing requirements with earsie
 
-An earsie repo holds requirements written in EARS, one Markdown file per
+An earsie workspace holds requirements written in EARS, one Markdown file per
 feature under `requirements/<component>/`, and optional Gherkin scenarios in
-`.feature` files beside them. The `earsie` CLI is deterministic: you draft,
+`.feature` files beside them. A workspace is the user's (kept in their user
+data directory, used from the directories bound to it) or a project's (kept
+in a repository's `.earsie/`); earsie picks it from the current directory. The `earsie` CLI is deterministic: you draft,
 `earsie` decides whether the text is well formed. It never writes content for
 you, and you never let it stand in for the user's decisions.
 
@@ -47,6 +49,10 @@ you, and you never let it stand in for the user's decisions.
 - **Report, do not repair.** When `earsie check` finds errors in requirements
   or scenarios you were not asked to change, list them for the user; do not
   fix them on your own.
+- **Leave workspaces to the user.** Never run `earsie init`, `earsie
+  migrate`, `earsie workspace bind` or `unbind`, and never pass
+  `--workspace` or set `EARSIE_WORKSPACE`, unless the user asked for that
+  workspace. Never create, copy or delete a workspace's files yourself.
 - **Change requirements and scenarios through earsie.** Add requirements
   with `earsie new` and change them with `earsie edit`; add scenarios with
   `earsie scenario add`, change them with `earsie scenario edit` and remove
@@ -55,9 +61,14 @@ you, and you never let it stand in for the user's decisions.
 
 ## Before writing
 
-1. Run `earsie config --json`: the components, the subject phrases each one
+1. Run `earsie config --json`: the workspace in use (`scope`, `workspace`,
+   `root` and `resolved_by`), the components, the subject phrases each one
    allows before `shall`, the policies and the tracker settings. If it fails
-   with `"code": "config"`, show the user the message and stop.
+   with `"code": "config"`, show the user the message and stop: if no
+   workspace is used here, the message says how to choose one, and that is
+   the user's choice. Tell the user which workspace you are working in.
+   Files in earsie's output are relative to `root`; read them there, and pass
+   them to earsie as printed.
 2. Run `earsie list --by feature` to see what exists, so new requirements go
    in the right file and do not repeat existing ones.
 
@@ -286,10 +297,11 @@ earsie check ENG-123             # a ticket: its requirements, scenarios and pol
 earsie list --by pattern         # or component, feature, status, source
 earsie trace ENG-123 --json      # ticket, requirements, scenarios, drift
 earsie ticket show ENG-123       # the stored ticket, description included
-earsie config                    # the settings earsie reads from earsie.toml
+earsie config                    # the workspace in use, why, and its settings
+earsie workspace list            # the user's workspaces and their bindings
 earsie export ENG-123            # the sections publish would write, for pasting
 earsie move <ID> -c <component> -f <feature>
-earsie doctor                    # installation, repo and credentials
+earsie doctor                    # installation, workspace and credentials
 ```
 
 ## Reading the output
@@ -323,5 +335,5 @@ object on stdout, and nothing else there:
   table or diagram in the requirement's notes, or a recorded constraint);
   do not force the requirement into a longer EARS sentence.
 
-Exit codes: 0 done, 1 findings or a refusal, 2 a wrong request or a broken
-repo, 3 the tracker or the network.
+Exit codes: 0 done, 1 findings or a refusal, 2 a wrong request, no
+workspace or a broken one, 3 the tracker or the network.

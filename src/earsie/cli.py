@@ -15,9 +15,9 @@ from .providers.base import AuthError, Conflict, Invalid, ProviderError
 from .services import requirements as reqs
 from .services import tickets as ticket_service
 from .services.check import Report, Result, check_repo, check_sentence
-from .storage import config, tickets
+from .storage import config, tickets, workspace
 from .storage import requirements as store
-from .storage.files import LockTimeout, repo_lock, write_text_atomic
+from .storage.files import LockTimeout, write_text_atomic
 
 # ---------------------------------------------------------------- output
 #
@@ -78,6 +78,7 @@ def _is_usage_error(error: Exception) -> bool:
 _READ_ONLY = {
     "check", "list", "status", "export", "config", "doctor", "projects", "init", "install",
     "ticket show", "ticket list",
+    "workspace",  # changes the user's settings, not a workspace
 }  # fmt: skip
 
 
@@ -88,19 +89,20 @@ def _lock_for(args: list[str]):
     if not name or name in _READ_ONLY or "--help" in args:
         return contextlib.nullcontext()
     try:
-        root = config.find_root()
+        cfg = config.load_location(workspace.resolve(selected=_selected))
     except config.ConfigError:
-        return contextlib.nullcontext()  # the command reports it, if it needs a repo
-    return repo_lock(root)
+        return contextlib.nullcontext()  # the command reports it, if it needs a workspace
+    return config.lock(cfg)
 
 
 class _Group(TyperGroup):
     """Turns the errors any command can meet into a message and an exit code."""
 
     def invoke(self, ctx):
-        global _json_output
+        global _json_output, _selected
         args = [*getattr(ctx, "_protected_args", getattr(ctx, "protected_args", [])), *ctx.args]
         _json_output = "--json" in args
+        _selected = ctx.params.get("workspace_")
         try:
             with _lock_for(args):
                 return super().invoke(ctx)
@@ -145,21 +147,52 @@ def _version(value: bool) -> None:
         raise typer.Exit()
 
 
+_selected: str | None = None  # --workspace, for the command being run
+
+
 @app.callback()
 def _main(
     version: Annotated[
         bool,
         typer.Option("--version", callback=_version, is_eager=True, help="Print the version."),
     ] = False,
+    workspace_: Annotated[
+        str | None,
+        typer.Option(
+            "--workspace",
+            "-w",
+            metavar="NAME",
+            help="Use this user workspace, wherever you are (or set EARSIE_WORKSPACE).",
+        ),
+    ] = None,
 ) -> None:
-    pass
+    """A workspace holds earsie.toml, the requirements and their data. It is
+    your user's by default, outside your repositories; 'earsie init --scope
+    project' keeps one in a repository's .earsie/ to share it with a team."""
 
 
-def _load() -> config.Config:
+def _load(migrating: bool = False) -> config.Config:
     try:
-        return config.load(config.find_root())
+        cfg = config.load_location(workspace.resolve(selected=_selected))
     except config.ConfigError as e:
         raise _fail(str(e), CONFIG) from e
+    if not migrating and (why := config.interrupted_move(cfg)):
+        raise _fail(why, CONFIG)  # not a silent pass over no requirements
+    return cfg
+
+
+def _inside(cfg: config.Config, path: Path) -> bool:
+    return path.resolve().is_relative_to(cfg.root.resolve())
+
+
+def _in_workspace(cfg: config.Config, given: str | Path) -> Path:
+    """A file named in a command: as given when it is in the workspace from
+    here, otherwise relative to the workspace's root, as earsie prints paths.
+    A repository's own requirements/ is not the workspace's."""
+    path = Path(given).expanduser()
+    if path.is_absolute() or (path.exists() and _inside(cfg, path)):
+        return path
+    return cfg.root / path
 
 
 # ---------------------------------------------------------------- init
@@ -193,11 +226,31 @@ def _install_skill(root: Path, force: bool = False) -> str:
 
 @app.command()
 def init(
-    path: Annotated[Path, typer.Argument(help="Directory of the requirements repo.")] = Path("."),
+    path: Annotated[
+        Path,
+        typer.Argument(
+            help="The directory that uses the workspace (user scope) or keeps it "
+            "in its .earsie/ (project scope)."
+        ),
+    ] = Path("."),
+    scope: Annotated[
+        str,
+        typer.Option(
+            help="'user': kept in your user's data directory, outside the repository "
+            "(the default). 'project': kept in the repository's .earsie/."
+        ),
+    ] = "user",
+    workspace_name: Annotated[
+        str | None,
+        typer.Option(help="Name of a user workspace. Default: from the product name."),
+    ] = None,
     name: Annotated[str | None, typer.Option(help="Product name.")] = None,
     sources_dir: Annotated[
         str | None,
-        typer.Option(help="Where issue snapshots are stored: a path in the repo or outside it."),
+        typer.Option(
+            help="Where issue snapshots are stored, relative to the workspace or "
+            "absolute. Default: sources/ in the workspace."
+        ),
     ] = None,
     component: Annotated[
         list[str] | None,
@@ -205,52 +258,103 @@ def init(
     ] = None,
     update_skill: Annotated[
         bool,
-        typer.Option(help="In an existing repo, only refresh its copy of the Claude Code skill."),
+        typer.Option(
+            help="In a project workspace, only refresh its copy of the Claude Code skill."
+        ),
     ] = False,
     skill: Annotated[
         bool,
         typer.Option(
-            "--skill", help="Also put the Claude Code skill in this repo (see 'earsie install')."
+            "--skill",
+            help="Project scope: also put the Claude Code skill in the repository "
+            "(see 'earsie install').",
         ),
     ] = False,
     force: Annotated[
         bool, typer.Option("--force", help="With --update-skill: replace a copy you have edited.")
     ] = False,
 ) -> None:
-    """Create earsie.toml and the requirements/ layout."""
-    root = path.resolve()
-    target = root / config.CONFIG_NAME
-    if update_skill:
-        if not target.exists():
-            raise _fail(
-                f"{target} not found; run 'earsie init' without --update-skill first", NOT_FOUND
-            )
-        typer.echo(_install_skill(root, force=force))
-        return
-    if target.exists():
-        raise _fail(f"{target} already exists")
+    """Create a workspace: earsie.toml and the requirements/ layout.
 
-    name = name or typer.prompt("Product name", default=root.name)
-    # In the repo by default: committed with it, so every clone and CI see the
-    # same snapshots and the same drift and policy findings.
+    By default it is your user's: nothing is written to the repository, which
+    is bound to the workspace in your settings. With --scope project it is
+    kept in the repository's .earsie/, to commit and share.
+    """
+    folder = path.expanduser().resolve()
+    if update_skill:
+        if workspace.project_at(folder) is None:
+            raise _fail(
+                f"no project workspace in {folder}; the skill for user workspaces is "
+                "installed with 'earsie install'", NOT_FOUND,
+            )  # fmt: skip
+        typer.echo(_install_skill(folder, force=force))
+        return
+    if scope not in ("user", "project"):
+        raise _fail("--scope must be 'user' or 'project'")
+
+    found = workspace.find_project(folder)
+    if scope == "project":
+        if workspace.project_at(folder) is not None:
+            raise _fail(f"{folder} already has a project workspace")
+        root = folder / workspace.PROJECT_DIR
+    else:
+        if skill:
+            raise _fail("a user workspace keeps nothing in the repository; install the skill "
+                        "for your user with 'earsie install'")  # fmt: skip
+        if found is not None:
+            raise _fail(
+                f"{folder} is in the project workspace kept in {found[0]}, which earsie uses "
+                "there before any user workspace; use that one, or run this elsewhere"
+            )
+        if not folder.is_dir():
+            raise _fail(f"{folder} is not a directory", NOT_FOUND)
+        if (bound := workspace.bindings().get(folder)) is not None:
+            raise _fail(
+                f"{folder} is already bound to workspace '{bound}'; run 'earsie workspace "
+                "unbind' first to use a new one here"
+            )
+
+    name = name or typer.prompt("Product name", default=folder.name)
+    if scope == "user":
+        try:
+            ws = workspace.check_name(workspace_name or workspace.slug(name))
+        except ValueError as e:
+            raise _fail(f"{e}; choose one with --workspace-name") from e
+        root = workspace.user_root(ws)
+        if root.exists():
+            raise _fail(
+                f"workspace '{ws}' already exists in {root}; use it here with "
+                f"'earsie workspace bind {ws}', or choose another --workspace-name"
+            )
     sources_dir = sources_dir or typer.prompt(
-        "Snapshot storage (path inside the repo, or outside it)", default=".earsie/sources"
+        "Snapshot storage (relative to the workspace, or absolute)", default="sources"
     )
     if component:
         components = [_parse_component(c) for c in component]
     else:
-        folder = typer.prompt("First component folder (e.g. platform)")
-        prefix = typer.prompt("ID prefix", default=re.sub(r"[^A-Z0-9]", "", folder.upper())[:4])
-        subject = typer.prompt("Subject phrase", default=f"the {folder.replace('-', ' ')}")
-        components = [_parse_component(f"{folder}:{prefix}:{subject}")]
+        folder_name = typer.prompt("First component folder (e.g. platform)")
+        prefix = typer.prompt(
+            "ID prefix", default=re.sub(r"[^A-Z0-9]", "", folder_name.upper())[:4]
+        )
+        subject = typer.prompt("Subject phrase", default=f"the {folder_name.replace('-', ' ')}")
+        components = [_parse_component(f"{folder_name}:{prefix}:{subject}")]
 
     root.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(target, config.render(name, sources_dir, components))
+    write_text_atomic(root / config.CONFIG_NAME, config.render(name, sources_dir, components))
     for c in components:
         (root / config.REQUIREMENTS_DIR / c.folder).mkdir(parents=True, exist_ok=True)
-    typer.echo(f"Created {target}")
+    if scope == "project":
+        from .services.migrate import GITIGNORE
+
+        if not (root / ".gitignore").exists():
+            write_text_atomic(root / ".gitignore", GITIGNORE)
+        typer.echo(f"Created a project workspace in {root}  (commit it to share it)")
+    else:
+        workspace.bind(folder, ws)
+        typer.echo(f"Created workspace '{ws}' in {root}")
+        typer.echo(f"Bound {folder} to it; nothing was written there")
     if skill:
-        _install_skill(root)
+        _install_skill(folder)
         typer.echo(f"Created {SKILL_PATH}  (Claude Code skill)")
     for c in components:
         typer.echo(
@@ -299,7 +403,7 @@ def doctor(
     """Check the installation, the requirements repo and the tracker credentials."""
     from .services import doctor as doc
 
-    checks = doc.run(online=online)
+    checks = doc.run(online=online, selected=_selected)
     code = 1 if any(c.status == doc.FAIL for c in checks) else 0
     if as_json:
         raise _emit({"checks": [c.__dict__ for c in checks]}, code)
@@ -377,9 +481,13 @@ def check(
         result = Result(None, None, None, parsed.text, None, parsed.pattern, findings)
         report = Report(results=[result], root=cfg.root)
     else:
-        paths = [Path(t) for t in targets if Path(t).exists()]
-        ids = [t.strip().upper() for t in targets if not Path(t).exists()]  # eng-12 is ENG-12
-        for ident, given in zip(ids, [t for t in targets if not Path(t).exists()], strict=True):
+        is_path = {t: _in_workspace(cfg, t).exists() for t in targets}
+        paths = [_in_workspace(cfg, t) for t in targets if is_path[t]]
+        for path in paths:
+            if not _inside(cfg, path):  # checking it would find nothing, and pass
+                raise _fail(f"{path} is outside the workspace ({cfg.root})", NOT_FOUND)
+        ids = [t.strip().upper() for t in targets if not is_path[t]]  # eng-12 is ENG-12
+        for ident, given in zip(ids, [t for t in targets if not is_path[t]], strict=True):
             if not store.ID_RE.match(ident):
                 raise _fail(f"{given} does not exist", NOT_FOUND)
         if paths and ids:
@@ -870,7 +978,7 @@ def approve(
         from .services import scenarios
 
         for path in feature_files:
-            result = scenarios.approve(cfg, Path(path), scenario)
+            result = scenarios.approve(cfg, _in_workspace(cfg, path), scenario)
             files.append({"file": path, "approved": result.approved, "problems": result.problems})
     rows = _status_rows(cfg, req_ids, "approved") if req_ids else []
     failed = any(f["problems"] for f in files) or any("problem" in r for r in rows)
@@ -1320,7 +1428,9 @@ def scenario_edit(
 
     cfg = _load()
     _print_written(
-        scenarios.edit(cfg, file, name, _gherkin_text(text, source)), as_json, "Replaced with"
+        scenarios.edit(cfg, _in_workspace(cfg, file), name, _gherkin_text(text, source)),
+        as_json,
+        "Replaced with",
     )
 
 
@@ -1335,13 +1445,142 @@ def scenario_remove(
 
     cfg = _load()
     try:
-        r = scenarios.remove(cfg, file, name)
+        r = scenarios.remove(cfg, _in_workspace(cfg, file), name)
     except scenarios.Refused as e:
         raise _fail(str(e), REFUSED) from e
     if as_json:
         raise _emit({"removed": True, "file": r.file, "name": r.name,
                      "status_before": r.status_before})  # fmt: skip
     typer.echo(f"Removed '{r.name}' ({r.status_before}) from {r.file}")
+
+
+# ---------------------------------------------------------------- workspaces
+
+workspace_app = typer.Typer(
+    help="List your user workspaces and bind directories to them.", no_args_is_help=True
+)
+app.add_typer(workspace_app, name="workspace")
+
+
+@workspace_app.command("list")
+def workspace_list(as_json: _Json = False) -> None:
+    """Your user workspaces, the directories bound to each, and the workspace used here."""
+    try:
+        here = config.load_location(workspace.resolve(selected=_selected))
+        current = {"scope": here.scope, "workspace": here.workspace, "root": str(here.root),
+                   "resolved_by": here.resolved_by}  # fmt: skip
+    except config.ConfigError:
+        current = None
+    table = workspace.bindings()
+    rows = [
+        {
+            "name": name,
+            "root": str(workspace.user_root(name)),
+            "bindings": [str(d) for d, n in sorted(table.items()) if n == name],
+            "current": bool(current) and current["workspace"] == name,
+        }
+        for name in workspace.user_workspaces()
+    ]
+    if as_json:
+        raise _emit({"workspaces": rows, "current": current})
+    for r in rows:
+        mark = "*" if r["current"] else " "
+        typer.echo(f"{mark} {r['name']}  {r['root']}")
+        for d in r["bindings"]:
+            typer.echo(f"    bound: {d}")
+    if current is None:
+        typer.echo("No workspace is used here.")
+    elif current["scope"] == "project":
+        typer.echo(f"Here: the project workspace in {current['root']}")
+    if not rows:
+        typer.echo("No user workspaces yet; create one with 'earsie init'.")
+
+
+@workspace_app.command("bind")
+def workspace_bind(
+    name: Annotated[str, typer.Argument(help="A user workspace.")],
+    directory: Annotated[Path, typer.Argument(help="Default: the current directory.")] = Path("."),
+    as_json: _Json = False,
+) -> None:
+    """Use a user workspace in a directory and every directory under it.
+
+    Only your user's settings change; nothing is written to the directory.
+    """
+    folder = directory.expanduser().resolve()
+    if name not in workspace.user_workspaces():
+        known = ", ".join(workspace.user_workspaces()) or "none yet"
+        raise _fail(f"there is no user workspace '{name}' (workspaces: {known})", NOT_FOUND)
+    if not folder.is_dir():
+        raise _fail(f"{folder} is not a directory", NOT_FOUND)
+    found = workspace.find_project(folder)
+    if found is not None:
+        raise _fail(
+            f"{folder} is in the project workspace kept in {found[0]}, which earsie uses there "
+            "first; a binding would never be used", REFUSED,
+        )  # fmt: skip
+    workspace.bind(folder, name)
+    if as_json:
+        raise _emit({"workspace": name, "bound": str(folder)})
+    typer.echo(f"Bound {folder} to workspace '{name}'")
+
+
+@workspace_app.command("unbind")
+def workspace_unbind(
+    directory: Annotated[Path, typer.Argument(help="Default: the current directory.")] = Path("."),
+    as_json: _Json = False,
+) -> None:
+    """Stop using a user workspace in a directory. The workspace is kept."""
+    folder = directory.expanduser().resolve()
+    if not workspace.unbind(folder):
+        raise _fail(f"{folder} is not bound to a workspace", NOT_FOUND)
+    if as_json:
+        raise _emit({"unbound": str(folder)})
+    typer.echo(f"Unbound {folder}")
+
+
+@app.command()
+def migrate(
+    to: Annotated[str, typer.Option(help="'user' or 'project'.")],
+    workspace_name: Annotated[
+        str | None,
+        typer.Option(help="With --to user: the workspace's name. Default: from the product."),
+    ] = None,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Do it. Without it, only show what would happen.")
+    ] = False,
+    as_json: _Json = False,
+) -> None:
+    """Move a workspace in the old layout (earsie.toml at a repository's root).
+
+    --to user copies it to a user workspace and binds the repository to it;
+    the repository is not changed, so you remove its old files once you have
+    checked the copy. --to project moves earsie.toml and requirements/ into
+    the repository's .earsie/. Without --yes nothing is written.
+    """
+    from .services import migrate as mig
+
+    cfg = _load(migrating=True)
+    try:
+        m = mig.plan(cfg, to, workspace_name)
+    except ValueError as e:
+        raise _fail(str(e)) from e
+    except mig.Refused as e:
+        raise _fail(str(e), REFUSED) from e
+    if yes:
+        mig.apply(m)
+    out = {"to": m.to, "from": str(m.source), "root": str(m.target), "workspace": m.workspace,
+           "files": m.files, "written": yes, "next": m.next if yes else None}  # fmt: skip
+    if as_json:
+        raise _emit(out)
+    verb = (
+        ("Copied" if m.to == "user" else "Moved")
+        if yes
+        else "Would " + ("copy" if m.to == "user" else "move")
+    )
+    typer.echo(f"{verb} {len(m.files)} files from {m.source} to {m.target}:")
+    for f in m.files:
+        typer.echo(f"  {f}")
+    typer.echo(m.next if yes else "Nothing was written; run again with --yes to do it.")
 
 
 # ---------------------------------------------------------------- tickets
@@ -1603,7 +1842,7 @@ def projects(
 def config_(
     as_json: _Json = False,
 ) -> None:
-    """Show the settings earsie reads from earsie.toml, after checking them.
+    """Show the workspace in use, how it was chosen, and its settings, after checking them.
 
     Exits with 2 if earsie.toml has an error. Credentials are never shown:
     they come from the environment.
@@ -1611,9 +1850,14 @@ def config_(
     cfg = _load()
     github = [{"repo": repo, "key": key} for key, repo in cfg.github_repos.items()]
     data = {
+        "scope": cfg.scope,
+        "workspace": cfg.workspace,
+        "layout": cfg.layout,
+        "resolved_by": cfg.resolved_by,
         "root": str(cfg.root),
+        "state_dir": str(cfg.state_dir),
         "file": str(cfg.root / config.CONFIG_NAME),
-        "format": config.FORMAT,
+        "format": cfg.format,
         "product": {"name": cfg.product, "subjects": list(cfg.product_subjects)},
         "sources_dir": str(cfg.sources_dir),
         "components": [_component_dict(c) for c in cfg.components],
@@ -1628,6 +1872,8 @@ def config_(
     }
     if as_json:
         raise _emit({"config": data})
+    named = f" '{cfg.workspace}'" if cfg.workspace else ""
+    typer.echo(f"{cfg.scope} workspace{named}  ({cfg.resolved_by})")
     typer.echo(f"{data['file']}  (format {data['format']})")
     typer.echo(f"product      {cfg.product}  subjects: {', '.join(cfg.product_subjects) or '-'}")
     typer.echo(f"sources_dir  {cfg.sources_dir}")

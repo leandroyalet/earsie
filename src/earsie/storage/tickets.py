@@ -1,8 +1,8 @@
 """Stored tickets.
 
 Tickets from a tracker are snapshots: `<sources_dir>/<provider>/ENG-123.json`.
-Local tickets are the original, kept in the requirements repo under
-`.earsie/tickets/LOC-3.json`. When a ticket's title or description changes,
+Local tickets are the original, kept in the workspace's state directory
+under `tickets/LOC-3.json`. When a ticket's title or description changes,
 the previous version is kept beside it as `ENG-123@<hash>.json`, so the change
 can be shown later.
 """
@@ -18,8 +18,6 @@ from ..core.model import SHORT_HASH, TICKET_KEY_RE, Ticket
 from ..core.sections import content_hash
 from .config import Config
 from .files import write_text_atomic
-
-LOCAL_DIR = Path(".earsie") / "tickets"
 
 CURRENT = "current"
 CHANGED = "changed"
@@ -48,7 +46,7 @@ def provider_for(cfg: Config, key: str) -> str:
 
 def directory(cfg: Config, provider: str) -> Path:
     if provider == "local":
-        return cfg.root / LOCAL_DIR
+        return cfg.state_dir / "tickets"
     return cfg.sources_dir / provider
 
 

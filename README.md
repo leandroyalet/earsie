@@ -3,7 +3,7 @@
 Validate, author and organize software requirements written in
 [EARS](https://alistairmavin.com/ears/) (Easy Approach to Requirements Syntax),
 with optional [Gherkin](https://cucumber.io/docs/gherkin/reference/) scenarios
-as acceptance criteria, linked to tickets in Linear, GitHub or the repo itself.
+as acceptance criteria, linked to tickets in Linear, GitHub or the workspace itself.
 
 `earsie` helps people write requirements that others can read and test. It is
 deterministic and uses no LLM: it checks structure and never writes or
@@ -31,43 +31,121 @@ instead (`earsie init --update-skill` refreshes it, with the same rule). When
 both exist, Claude Code uses the one in `~/.claude/skills/`; `earsie doctor`
 says which.
 
-## Requirements repo
+## Workspaces
 
-Requirements live in their own repo, one per product, marked by `earsie.toml`:
-
-```
-earsie.toml
-requirements/
-  platform/              # a component, declared in earsie.toml
-    login.md             # a feature: its requirements
-    login.feature        # optional: Gherkin scenarios for them
-  billing-app/
-    refunds.md
-.earsie/
-  ids.json               # ID counters, so numbers are never reused
-  tickets/LOC-1.json     # local tickets, if you use them
-  sources/linear/ENG-123.json   # ticket snapshots (the default place; see sources_dir)
-```
+Requirements, their configuration and their data live in a **workspace**: a
+directory with `earsie.toml`. By default a workspace is yours, kept in your
+user's data directory, and nothing is written to the repositories you work in.
 
 ```sh
+cd ~/code/shop          # any directory: a code repository, or none
 earsie init --name acme \
   --component "platform:PLAT:the platform" \
   --component "billing-app:BILL:the billing app"
 ```
 
-Each component declares a folder, an ID prefix and the subject phrases allowed
-before `shall`. Run `earsie init` with no options to be asked for them.
-Snapshots of tickets go in `.earsie/sources` unless you choose otherwise: kept
-in the repo, every clone and CI see the same snapshots and get the same
-findings. (Repos made by earsie before 0.3.1 may keep them in
-`~/.earsie/<name>/sources`; `check` reports a requirement whose ticket has no
-snapshot on this machine.)
+This creates the user workspace `acme` and binds the current directory to it:
+earsie commands run there, or in any directory under it, use `acme`. Run
+`earsie init` with no options to be asked for the product and components. Each
+component declares a folder, an ID prefix and the subject phrases allowed
+before `shall`.
 
-Commands that change the repo run one at a time: a second one waits for the
-first, so commands run in parallel (as agents do) cannot reuse an ID or lose
-a write. Every file is written whole or not at all. The lock is a file in the
-working tree's git folder (`.git/earsie.lock`), or `.earsie/earsie.lock`
-outside git.
+```
+<data dir>/workspaces/acme/
+  earsie.toml
+  requirements/
+    platform/              # a component, declared in earsie.toml
+      login.md             # a feature: its requirements
+      login.feature        # optional: Gherkin scenarios for them
+    billing-app/
+      refunds.md
+  ids.json                 # ID counters, so numbers are never reused
+  tickets/LOC-1.json       # local tickets, if you use them
+  sources/linear/ENG-123.json   # ticket snapshots (see sources_dir)
+```
+
+| | Settings (`config.toml`: bindings) | Workspaces (`workspaces/<name>/`) |
+|---|---|---|
+| Linux | `$XDG_CONFIG_HOME/earsie`, or `~/.config/earsie` | `$XDG_DATA_HOME/earsie`, or `~/.local/share/earsie` |
+| macOS | `~/Library/Application Support/earsie` (`$XDG_CONFIG_HOME/earsie` when set) | `~/Library/Application Support/earsie` (`$XDG_DATA_HOME/earsie` when set) |
+| Windows | `%APPDATA%\earsie` | `%LOCALAPPDATA%\earsie` |
+
+A workspace keeps its `earsie.toml` with its requirements, so the two are
+versioned, backed up and moved together. The settings file holds only which
+directories use which workspace. Credentials are never in either: they come
+from the environment (see [Linear and GitHub](#linear-and-github)).
+
+```sh
+earsie workspace list                 # your workspaces, their bindings, the one used here
+earsie workspace bind acme ~/code/api # another repository, same workspace
+earsie workspace unbind ~/code/api
+earsie --workspace acme status ENG-1  # from anywhere (or EARSIE_WORKSPACE=acme)
+```
+
+### Project workspaces (opt-in)
+
+A team that wants to version and share its requirements, configuration and
+policies with the code keeps a project workspace in the repository's
+`.earsie/`:
+
+```sh
+earsie init --scope project --name acme --component "platform:PLAT:the platform"
+```
+
+```
+.earsie/
+  earsie.toml  requirements/  ids.json  tickets/  sources/
+  .gitignore                # earsie.lock
+```
+
+Commit `.earsie/`. Every clone and CI then see the same requirements,
+snapshots and findings.
+
+### Which workspace a command uses
+
+One workspace, never a mix of two; the first of these wins:
+
+1. `--workspace NAME`, then the `EARSIE_WORKSPACE` variable: that user workspace.
+2. A project workspace in the current directory or the nearest one above it.
+3. The user workspace bound to the current directory or the nearest one above
+   it (the deepest binding wins).
+
+Otherwise the command stops with exit code 2 and says how to choose one.
+`earsie config` shows the workspace in use and why (`resolved_by`). A
+repository with a project workspace cannot be bound: its own workspace always
+wins there.
+
+earsie prints the files of a workspace relative to its root (`requirements/
+platform/login.md`); a command that takes a file accepts that form from
+anywhere, as well as a path from the current directory.
+
+### The older layout, and migrating it
+
+Before 0.5.0, `earsie init` put `earsie.toml` and `requirements/` at the root
+of a repository and its data in `.earsie/`. Such a repository still works as it
+is, as a project workspace; `earsie doctor` suggests migrating it. Nothing is
+migrated without you:
+
+```sh
+earsie migrate --to user              # show what would be copied; writes nothing
+earsie migrate --to user --yes        # copy it to a user workspace, bind the repository
+earsie migrate --to project --yes     # or move it into the repository's .earsie/
+```
+
+`--to user` copies; the repository is left exactly as it was, and its files
+keep winning there until you remove `earsie.toml`, `requirements/` and
+`.earsie/` from it. `--to project` moves `earsie.toml` and `requirements/` into
+`.earsie/`. Both keep every requirement, ID counter, local ticket and snapshot
+(snapshots kept outside the repository stay where they are), and change only
+`format` and `sources_dir` in `earsie.toml`.
+
+### Locking
+
+Commands that change a workspace run one at a time: a second one waits for the
+first, so commands run in parallel (as agents do) cannot reuse an ID or lose a
+write. Every file is written whole or not at all. A user workspace's lock is
+`earsie.lock` in the workspace; a project workspace's is in the repository's
+git folder (`.git/earsie.lock`), or in `.earsie/` outside git.
 
 ## Requirement entries
 
@@ -176,7 +254,7 @@ the scenarios of each requirement.
 
 ## Tickets and policies
 
-A ticket is a Linear issue, a GitHub issue, or a local ticket kept in the repo.
+A ticket is a Linear issue, a GitHub issue, or a local ticket kept in the workspace.
 Not every ticket needs a formal specification, and a parent and its children
 rarely need the same. Policies say what each ticket needs:
 
@@ -293,7 +371,8 @@ without them, tickets have no relations. GitHub Projects are not supported yet.
 
 **Local tickets** use the key `LOC` (change it with `[providers.local] key`).
 
-Keys are never written to any file, by `earsie` or in a requirements repo.
+Keys are never written to any file by earsie, in a workspace, in your user
+settings or in a repository; they work the same in user and project workspaces.
 Ticket keys must not be the same as a component prefix.
 
 ## Publishing
@@ -335,14 +414,15 @@ Background.
 
 ## Configuration reference
 
-`earsie config` prints what earsie reads from `earsie.toml`, after checking it
+`earsie config` prints the workspace in use (its scope, root and how it was
+chosen) and what earsie reads from its `earsie.toml`, after checking it
 (`--json` for the whole of it). A mistake in the file stops every command with
 exit code 2 and a message naming the key.
 
 | Key | Meaning |
 |---|---|
-| `format` | The file format, `1`. A newer number is refused. |
-| `sources_dir` | Where ticket snapshots go: a path in the repo (committed with it; `init` suggests `.earsie/sources`) or outside it. When the key is missing: `~/.earsie/<name>/sources`. |
+| `format` | The file and workspace layout version: `2` (`1`, the older layout, keeps the data in `.earsie/`). A newer number is refused. |
+| `sources_dir` | Where ticket snapshots go: relative to the workspace (`init` writes `sources`) or absolute. When the key is missing: `sources` (format 2), `~/.earsie/<name>/sources` (format 1). |
 | `[product]` `name`, `subjects` | The product, and subject phrases any requirement may use. |
 | `[[components]]` `folder`, `prefix`, `subjects`, `repos` | A folder under `requirements/`, its ID prefix, the subjects its requirements may use before `shall` (besides the product's), and the code repos it lives in (recorded only). |
 | `[policies.<name>]` `ears`, `gherkin` | `"required"`, `"optional"` or `"none"`. `default` and `none` are built in. `gherkin = "required"` with `ears = "none"` is refused: there would be nothing to cover. |
@@ -358,8 +438,8 @@ exit code 2 and a message naming the key.
 ## With Claude Code
 
 `earsie install` puts a skill in `~/.claude/skills/earsie/`, for every
-project; `earsie install --project .` or `earsie init --skill` puts it in one
-project's `.claude/skills/earsie/` instead. Each leaves the rest of `.claude/`
+project; `earsie install --project .`, or `earsie init --scope project
+--skill`, puts it in one project's `.claude/skills/earsie/` instead. Each leaves the rest of `.claude/`
 alone, replaces only a skill file earsie wrote, and keeps one you edited unless
 you pass `--force`. `earsie doctor` says which copy Claude Code uses.
 
@@ -424,7 +504,7 @@ stderr.
 | Exit | `error.code` | Meaning |
 |---|---|---|
 | 0 | | Done. |
-| 1 | `refused`, `conflict`, or none (findings) | Errors found, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing, a publish plan that no longer matches, another command holding the repo too long. |
+| 1 | `refused`, `conflict`, or none (findings) | Errors found, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing, a publish plan that no longer matches, another command holding the workspace too long. |
 | 2 | `usage`, `not_found`, `config`, `data` | A wrong request, something that does not exist, a mistake in `earsie.toml`, or a stored file that cannot be read. |
 | 3 | `auth`, `tracker` | A credential is missing or refused (`auth`); Linear or GitHub refused or could not be reached (`tracker`). |
 | 4 | `internal` | A bug in earsie. With `--json` it is still one JSON object; please report the message. |
@@ -434,8 +514,8 @@ stderr.
 ### In CI
 
 `earsie check` exits 1 on any error and 0 otherwise, so it can be a required
-check on the requirements repo. Keep snapshots in the repo (`.earsie/sources`)
-so CI sees the same tickets you do; it needs no tracker credentials.
+check on a repository with a project workspace: CI sees the same requirements
+and snapshots you do, and needs no tracker credentials.
 
 ```yaml
 # .github/workflows/requirements.yml
@@ -454,22 +534,24 @@ jobs:
 
 | Command | What it does | Writes |
 |---|---|---|
-| `init` | Create `earsie.toml` and `requirements/`; `--skill`, `--update-skill` | repo |
+| `init [DIR] [--scope user\|project]` | Create a workspace; a user one is bound to DIR; `--skill`, `--update-skill` (project) | user dirs, or `.earsie/` |
+| `workspace list\|bind\|unbind` | Your user workspaces and the directories that use them | user settings |
+| `migrate --to user\|project [--yes]` | Move a workspace in the older layout | user dirs, or the repo |
 | `install` | Install or update the Claude Code skill | `~/.claude` or a project |
-| `doctor [--online]` | Check the installation, the repo and the credentials | |
-| `config` | Show the settings, after checking them | |
+| `doctor [--online]` | Check the installation, the workspace and the credentials | |
+| `config` | Show the workspace in use, why, and its settings | |
 | `check [PATH... \| ID...] [--text]` | Check requirements, scenarios and policies | |
-| `new` | Add a requirement as a draft | repo |
-| `edit ID --text` | Replace a requirement's sentence | repo |
-| `scenario add --text \| --input` | Add scenarios as drafts beside their requirements | repo |
-| `scenario edit FILE NAME` | Replace one scenario | repo |
-| `scenario remove FILE NAME` | Remove one scenario | repo |
+| `new` | Add a requirement as a draft | workspace |
+| `edit ID --text` | Replace a requirement's sentence | workspace |
+| `scenario add --text \| --input` | Add scenarios as drafts beside their requirements | workspace |
+| `scenario edit FILE NAME` | Replace one scenario | workspace |
+| `scenario remove FILE NAME` | Remove one scenario | workspace |
 | `list [--by]` | List requirements, grouped | |
-| `trace ID [--reviewed]` | A requirement's ticket, scenarios and drift | repo, with `--reviewed` |
-| `approve ID... \| FILE.feature` | Approve requirements or scenarios | repo |
-| `deprecate ID...` | Mark requirements deprecated | repo |
-| `move ID... -c -f` | Move requirements to another feature file | repo |
-| `add-component` | Declare a component in `earsie.toml` | repo |
+| `trace ID [--reviewed]` | A requirement's ticket, scenarios and drift | workspace, with `--reviewed` |
+| `approve ID... \| FILE.feature` | Approve requirements or scenarios | workspace |
+| `deprecate ID...` | Mark requirements deprecated | workspace |
+| `move ID... -c -f` | Move requirements to another feature file | workspace |
+| `add-component` | Declare a component in `earsie.toml` | workspace |
 | `fetch TICKET... [--children]` | Read tickets from Linear or GitHub and store them | snapshots |
 | `import [FILE]` | Store issue JSON from elsewhere | snapshots |
 | `status TICKET [--tree]` | A ticket's policy and what it still needs | |
@@ -477,7 +559,7 @@ jobs:
 | `ticket list` | Stored tickets with their policy | |
 | `ticket create PROVIDER` | Create a ticket | tracker, with `--yes` |
 | `ticket link TICKET --parent` | Make a ticket a sub-ticket | tracker, with `--yes` |
-| `ticket edit TICKET` | Edit a local ticket: title, description, labels, `--state` | repo |
+| `ticket edit TICKET` | Edit a local ticket: title, description, labels, `--state` | workspace |
 | `projects PROVIDER` | Teams and projects, or repositories, the credentials see | |
 | `export TICKET` | The sections `publish` would write | |
 | `publish TICKET` | Write them into the ticket's description | tracker, with `--yes --plan` |
@@ -552,19 +634,20 @@ keeps the testable sentence.
 
 | Symptom | Cause and fix |
 |---|---|
-| `No earsie.toml found in ...` | Not inside a requirements repo. `cd` into it, or `earsie init`. |
+| `No earsie workspace for ...` | Nothing is bound to this directory. `earsie workspace bind NAME`, `--workspace NAME`, or `earsie init`. |
+| `doctor` warns `old layout` | `earsie.toml` is at the repository's root (before 0.5.0). It still works; see [migrating](#the-older-layout-and-migrating-it). |
 | `no stored ticket ENG-9; fetch it first` | Run `earsie fetch ENG-9`. Local tickets need no fetch. |
 | Exit 3, `LINEAR_API_KEY is not set` | Export the key in the shell that runs earsie (or Claude Code). |
 | Exit 3 on GitHub | Set `GITHUB_TOKEN` or `GH_TOKEN`, or run `gh auth login`; `earsie doctor --online` checks it. |
 | `repo 'x/y' has no key in earsie.toml` | Add it under `[providers.github] repos` with a short key. |
 | `approval-changed` | The text changed after it was approved. Read the change; if it is right, `earsie approve` it again, otherwise restore the approved text. |
 | `approval-unrecorded`, or `publish` says "approved by an earlier earsie" | Run `earsie approve <ID>` or `earsie approve <file.feature>` once, after reading it, to record the approval. |
-| `snapshot-missing` | Run `earsie fetch <ticket>`; or keep snapshots in the repo (`sources_dir = ".earsie/sources"`) so every clone has them. |
+| `snapshot-missing` | Run `earsie fetch <ticket>`; in a project workspace, commit `.earsie/sources` so every clone has them. |
 | `SOURCE CHANGED, review needed` | The ticket changed after the requirement was written. Read `earsie trace <ID>`, edit if needed, then `earsie trace <ID> --reviewed`. |
 | `publish` says `blocked:` | Each line names the reason: drafts to approve, a changed ticket to review, or an unmet policy. |
 | `--yes needs --plan` | Run `earsie publish <ticket>` first and pass the plan it prints. |
 | `the change to ... is not the one reviewed` | Something changed since the preview. Run the preview again, read the new diff, and use its plan. |
-| `another earsie command has been changing ...` | Commands that change the repo run one at a time; one ran for over two minutes. Wait for it, or check for a stuck process. |
+| `another earsie command has been changing ...` | Commands that change a workspace run one at a time; one ran for over two minutes. Wait for it, or check for a stuck process. |
 | Claude Code ignores the skill, or uses an old one | `earsie doctor` shows which copy it uses; `earsie install` updates yours. |
 | `Left ... as it is` from `install` | You edited the skill file; `--force` replaces it. |
 
@@ -579,5 +662,6 @@ uv run ruff check
 The code is in four layers: `core/` (EARS, quality rules, Gherkin, policies,
 managed sections; no I/O), `storage/` (files), `providers/` (Linear, GitHub,
 local tickets; the only network code, on the standard library) and
-`services/` (the use cases the CLI calls). This repo is itself an earsie
-requirements repo: `earsie status LOC-1 --tree` shows the roadmap.
+`services/` (the use cases the CLI calls). This repository keeps its own
+requirements in a project workspace (the older layout): `earsie status LOC-1
+--tree` shows the roadmap.

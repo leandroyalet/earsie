@@ -4,16 +4,19 @@ import difflib
 import json
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core import policy as pol
 from ..core.model import ERROR, OFF, WARNING
 from ..core.rules import CONFIGURABLE_RULES
-from .files import write_text_atomic
+from .files import repo_lock, write_text_atomic
 
 CONFIG_NAME = "earsie.toml"
-FORMAT = 1  # version of the earsie.toml and repo layout this earsie understands
+# Version of earsie.toml and the workspace layout this earsie understands.
+# 1: state (ids.json, tickets/) in .earsie/ under the root; 2: in the root.
+FORMAT = 2
+STATE_IN_ROOT = 2
 REQUIREMENTS_DIR = "requirements"
 FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]*$")
@@ -23,6 +26,13 @@ LOCAL_KEY = "LOC"
 
 class ConfigError(Exception):
     pass
+
+
+def toml_string(text: str) -> str:
+    """A TOML basic string. JSON's are, except that JSON escapes characters
+    beyond the BMP as surrogate pairs, which TOML refuses (keep them as they
+    are), and leaves DEL, which TOML refuses raw, unescaped."""
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 @dataclass(frozen=True)
@@ -50,10 +60,31 @@ class Config:
     policy_rules: tuple[pol.PolicyRule, ...] = ()
     default_policy: str = pol.DEFAULT
     ticket_policies: dict[str, str] = field(default_factory=dict)
+    format: int = 1
+    scope: str = "project"  # "user" or "project"; see storage/workspace.py
+    workspace: str | None = None  # a user workspace's name
+    resolved_by: str = ""
 
     @property
     def requirements_dir(self) -> Path:
         return self.root / REQUIREMENTS_DIR
+
+    @property
+    def state_dir(self) -> Path:
+        """Where the ID counters, local tickets and the lock are kept."""
+        return self.root if self.format >= STATE_IN_ROOT else self.root / ".earsie"
+
+    @property
+    def layout(self) -> str:
+        """ "user", "project", or "legacy" for earsie.toml at a repository's root."""
+        return "legacy" if self.format < STATE_IN_ROOT else self.scope
+
+    @property
+    def project_dir(self) -> Path | None:
+        """The repository a project workspace is kept in."""
+        if self.scope != "project":
+            return None
+        return self.root if self.layout == "legacy" else self.root.parent
 
     @property
     def subjects(self) -> tuple[str, ...]:
@@ -93,17 +124,6 @@ class Config:
         return next((c for c in self.components if c.folder == folder), None)
 
 
-def find_root(start: Path | None = None) -> Path:
-    """Walk up from `start` to the directory holding earsie.toml."""
-    here = (start or Path.cwd()).resolve()
-    for d in (here, *here.parents):
-        if (d / CONFIG_NAME).is_file():
-            return d
-    raise ConfigError(
-        f"No {CONFIG_NAME} found in {here} or any parent directory. Run 'earsie init' first."
-    )
-
-
 def _strings(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ConfigError(f"{where} must be a list of strings")
@@ -129,6 +149,35 @@ def load(root: Path) -> Config:
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"{path} cannot be read: {e}") from e
     return parse(root, text)
+
+
+def interrupted_move(cfg: Config) -> str | None:
+    """Why this workspace cannot be used as it is: a move into .earsie/ that
+    stopped halfway, with requirements/ moved and earsie.toml not."""
+    if cfg.layout != "legacy" or cfg.requirements_dir.exists():
+        return None
+    moved = cfg.state_dir / REQUIREMENTS_DIR
+    if not moved.is_dir():
+        return None
+    return (
+        f"{moved} exists but {cfg.root / CONFIG_NAME} is still at the repository's root: "
+        "a move into .earsie/ was interrupted. Run 'earsie migrate --to project --yes' to "
+        "finish it."
+    )
+
+
+def lock(cfg: Config, timeout: float | None = None):
+    """The workspace's lock, held by every command that changes it. A project
+    workspace's is in its repository's git folder; a user workspace's is in its
+    state directory, never in the repository of the directory it is used from."""
+    return repo_lock(cfg.root, timeout, state_dir=cfg.state_dir, git=cfg.scope == "project")
+
+
+def load_location(location) -> Config:
+    """The configuration of a workspace found by storage/workspace.py."""
+    cfg = load(location.root)
+    return replace(cfg, scope=location.scope, workspace=location.name,
+                   resolved_by=location.reason)  # fmt: skip
 
 
 def parse(root: Path, text: str) -> Config:
@@ -186,7 +235,10 @@ def parse(root: Path, text: str) -> Config:
             raise ConfigError(f'{path}: [rules] {rule} must be "off", "warning" or "error"')
         severities[rule] = sev
 
-    sources = data.get("sources_dir", f"~/.earsie/{name}/sources")
+    # Written by init; the default when it is missing differs by format.
+    sources = data.get(
+        "sources_dir", "sources" if version >= STATE_IN_ROOT else f"~/.earsie/{name}/sources"
+    )
     if not isinstance(sources, str):
         raise ConfigError(f"{path}: sources_dir must be a string")
     sources_path = Path(sources).expanduser()
@@ -224,6 +276,7 @@ def parse(root: Path, text: str) -> Config:
         policy_rules=rules,
         default_policy=default,
         ticket_policies=overrides,
+        format=version,
     )
 
 
@@ -325,13 +378,14 @@ def _providers(data: dict, path: Path) -> tuple[str, dict[str, str], tuple[str, 
 
 def render(name: str, sources_dir: str, components: list[Component]) -> str:
     """Text of a new earsie.toml."""
-    q = json.dumps  # JSON strings are valid TOML basic strings
+    q = toml_string
     lines = [
-        "# earsie configuration. This file marks the root of a requirements repo.",
+        "# earsie configuration. This file marks the root of an earsie workspace.",
         f"format = {FORMAT}",
         "",
-        "# Where imported issue snapshots are stored. A path inside this repo (for",
-        '# example "sources") is committed with it; a path outside the repo is not.',
+        "# Where imported issue snapshots are stored, relative to this file's",
+        "# directory or absolute. In a project workspace a path inside it is",
+        "# committed with it; a path outside is not.",
         f"sources_dir = {q(sources_dir)}",
         "",
         "[product]",

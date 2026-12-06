@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .. import __version__, providers
 from ..providers.base import ProviderError
-from ..storage import config, tickets
+from ..storage import config, tickets, workspace
 from . import install
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -31,7 +31,9 @@ def _writable(path: Path) -> bool:
     return os.access(probe, os.W_OK)
 
 
-def run(start: Path | None = None, online: bool = False) -> list[Check]:
+def run(
+    start: Path | None = None, online: bool = False, selected: str | None = None
+) -> list[Check]:
     out: list[Check] = []
     add = lambda status, name, detail="": out.append(Check(status, name, detail))  # noqa: E731
 
@@ -49,21 +51,31 @@ def run(start: Path | None = None, online: bool = False) -> list[Check]:
     add(*messages[skill_state][:1], "skill", messages[skill_state][1])
 
     try:
-        root = config.find_root(start)
-    except config.ConfigError:
-        add(WARN, "repo", "not inside a requirements repo (no earsie.toml here or above)")
+        location = workspace.resolve(start, selected)
+    except config.ConfigError as e:
+        add(WARN, "workspace", str(e))
         return out
+    root = location.root
     try:
-        cfg = config.load(root)
+        cfg = config.load_location(location)
     except config.ConfigError as e:
         add(FAIL, "earsie.toml", str(e))
         return out
-    add(OK, "earsie.toml", f"{root / config.CONFIG_NAME} (format {config.FORMAT})")
+    if why := config.interrupted_move(cfg):
+        add(FAIL, "workspace", why)
+        return out
+    named = f" '{cfg.workspace}'" if cfg.workspace else ""
+    add(OK, "workspace", f"{cfg.scope} workspace{named} in {root} ({cfg.resolved_by})")
+    add(OK, "earsie.toml", f"{root / config.CONFIG_NAME} (format {cfg.format})")
+    if cfg.layout == "legacy":
+        add(WARN, "layout", "old layout, earsie.toml at the repository's root: 'earsie migrate "
+            "--to user' copies it to a user workspace, 'earsie migrate --to project' moves it "
+            "into .earsie/")  # fmt: skip
 
     # With the same name in both places, Claude Code runs the personal skill
     # (~/.claude/skills), so a project copy only matters when there is none.
-    project = install.project_dir(root)
-    project_state, detail = install.state(project)
+    project = install.project_dir(cfg.project_dir or root)
+    project_state, detail = install.state(project) if cfg.project_dir else ("missing", "")
     shadowed = skill_state != "missing"
     if project_state != "missing" and shadowed:
         status = OK if project_state == "current" else WARN
@@ -85,7 +97,7 @@ def run(start: Path | None = None, online: bool = False) -> list[Check]:
         "sources_dir",
         str(cfg.sources_dir) + ("" if _writable(cfg.sources_dir) else " is not writable"),
     )
-    counters = root / ".earsie" / "ids.json"
+    counters = cfg.state_dir / "ids.json"
     if counters.exists():
         try:
             json.loads(counters.read_text())

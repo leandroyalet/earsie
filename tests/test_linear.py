@@ -1,9 +1,8 @@
 import json
-from pathlib import Path
 
 import pytest
 
-from tests.conftest import publish_yes, run
+from tests.conftest import publish_yes, run, workspace_root
 from tests.fake_linear import FakeLinear
 from tests.test_policies import with_policies
 
@@ -50,7 +49,7 @@ def test_create_with_parent_and_labels(linear):
         "parentId": "uuid-ENG-10",
         "labelIds": ["lab-acc"],
     }
-    parent = json.loads((Path("sources") / "linear" / "ENG-10.json").read_text())
+    parent = json.loads((workspace_root() / "sources" / "linear" / "ENG-10.json").read_text())
     assert parent["children"] == ["ENG-11"]  # the parent's snapshot was refreshed
 
 
@@ -116,7 +115,7 @@ def test_publish_is_blocked_when_something_needs_review(linear):
 
 
 def test_publish_follows_the_policy(linear):
-    with_policies(Path.cwd())
+    with_policies(workspace_root())
     approved_requirement(linear, labels=["acceptance"])
     r = publish_yes("ENG-12")
     assert r.exit_code == 1 and "requires Gherkin scenarios" in r.output
@@ -165,6 +164,6 @@ def test_publish_a_local_ticket_needs_no_network(repo, monkeypatch):
     run("approve", "LOC-1.1")
     r = publish_yes("LOC-1")
     assert r.exit_code == 0, r.output
-    data = json.loads((repo / ".earsie" / "tickets" / "LOC-1.json").read_text())
+    data = json.loads((repo / "tickets" / "LOC-1.json").read_text())
     assert data["description"] == f"All refunds.\n\n## Requirements (EARS)\n\n1. {SENTENCE}\n"
     assert "source unchanged" in run("trace", "LOC-1.1").output

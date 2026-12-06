@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from earsie import __version__
 from tests.conftest import run
 
@@ -60,7 +62,8 @@ def test_doctor_outside_a_repo(tmp_path, monkeypatch):
     code, found = checks()
     assert code == 0
     assert found["skill"]["status"] == "warn" and "earsie install" in found["skill"]["detail"]
-    assert found["repo"]["status"] == "warn"
+    assert found["workspace"]["status"] == "warn"
+    assert "earsie init" in found["workspace"]["detail"]
 
 
 def test_doctor_in_a_repo(repo, monkeypatch):
@@ -80,8 +83,7 @@ def test_doctor_in_a_repo(repo, monkeypatch):
     assert found["linear"] == {"status": "ok", "name": "linear", "detail": "LINEAR_API_KEY is set"}
     assert "lin_api_x" not in run("doctor").output
 
-    (repo / ".earsie").mkdir(exist_ok=True)
-    (repo / ".earsie" / "ids.json").write_text("{broken")
+    (repo / "ids.json").write_text("{broken")
     code, found = checks()
     assert code == 1 and found["id counters"]["status"] == "fail"
 
@@ -106,8 +108,9 @@ def test_doctor_reports_a_broken_config_and_online_failures(repo, monkeypatch):
     assert code == 1 and "newer earsie" in found["earsie.toml"]["detail"]
 
 
+@pytest.mark.parametrize("repo", ["project"], indirect=True)  # a skill copy is in a repository
 def test_doctor_says_which_skill_claude_code_uses(repo):
-    project = repo / ".claude" / "skills" / "earsie"
+    project = repo.parent / ".claude" / "skills" / "earsie"
     project.mkdir(parents=True)
     (project / "SKILL.md").write_text("---\nname: earsie\n---\nmy own\n")
 

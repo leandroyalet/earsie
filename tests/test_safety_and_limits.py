@@ -12,7 +12,7 @@ import pytest
 from earsie.core import sections
 from earsie.core.ears import parse
 from earsie.core.rules import quality
-from earsie.storage import files
+from earsie.storage import config, files, workspace
 from tests.conftest import run
 
 SENTENCE = "If a refund exceeds 500 EUR, then the billing app shall require manager approval."
@@ -41,12 +41,12 @@ def test_parallel_new_commands_get_distinct_ids_and_all_are_written(repo):
     assert len(set(ids)) == 12
     text = (repo / "requirements" / "billing-app" / "audit.md").read_text()
     assert sorted(ids) == sorted(line[4:] for line in text.splitlines() if line.startswith("### "))
-    assert json.loads((repo / ".earsie" / "ids.json").read_text())["BILL"] == 12
+    assert json.loads((repo / "ids.json").read_text())["BILL"] == 12
 
 
 def test_a_held_lock_makes_a_writing_command_wait_then_give_up(repo, monkeypatch):
     monkeypatch.setattr(files, "LOCK_TIMEOUT", 0.2)
-    with files.repo_lock(repo):
+    with config.lock(config.load_location(workspace.resolve())):  # the one `new` takes
         r = run("new", "-c", "billing-app", "-f", "refunds", "--text", SENTENCE, "--json")
         assert (r.exit_code, data(r)["error"]["code"]) == (1, "conflict")
         assert "another earsie command" in data(r)["error"]["message"]
@@ -107,7 +107,7 @@ def published(repo):
     run("ticket", "create", "local", "--title", "Refunds", "--description", "All refunds.")
     run("new", "-c", "billing-app", "-f", "refunds", "--source", "LOC-1", "--text", SENTENCE)
     run("approve", "LOC-1.1")
-    return repo / ".earsie" / "tickets" / "LOC-1.json"
+    return repo / "tickets" / "LOC-1.json"
 
 
 def test_yes_needs_the_plan_of_the_preview(published):

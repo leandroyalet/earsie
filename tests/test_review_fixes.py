@@ -183,7 +183,7 @@ def test_redirects_are_not_followed():
 def test_a_hand_edited_local_ticket_blocks_publish(repo):
     run("ticket", "create", "local", "--title", "Refunds", "--description", "All refunds.")
     approved("LOC-1")
-    path = repo / ".earsie" / "tickets" / "LOC-1.json"
+    path = repo / "tickets" / "LOC-1.json"
     data = json.loads(path.read_text())
     data["description"] = "Only refunds under 100 EUR."
     path.write_text(json.dumps(data))
@@ -195,9 +195,7 @@ def test_a_hand_edited_local_ticket_blocks_publish(repo):
 def test_local_create_with_a_missing_parent_creates_nothing(repo):
     r = run("ticket", "create", "local", "--title", "x", "--parent", "LOC-42")
     assert r.exit_code == 2 and "LOC-42" in r.output
-    assert not (repo / ".earsie" / "tickets").exists() or not list(
-        (repo / ".earsie" / "tickets").glob("*.json")
-    )
+    assert not (repo / "tickets").exists() or not list((repo / "tickets").glob("*.json"))
 
 
 def test_local_parent_links_cannot_form_a_cycle(repo):
@@ -211,12 +209,12 @@ def test_ticket_edit_refuses_a_blank_title(repo):
     run("ticket", "create", "local", "--title", "A")
     r = run("ticket", "edit", "LOC-1", "--title", "  ")
     assert r.exit_code == 2
-    assert json.loads((repo / ".earsie" / "tickets" / "LOC-1.json").read_text())["title"] == "A"
+    assert json.loads((repo / "tickets" / "LOC-1.json").read_text())["title"] == "A"
 
 
 @pytest.mark.parametrize("content", ["<<<<<<< HEAD\n{", "[]", '{"identifier": "LOC-1"}'])
 def test_a_broken_ticket_file_is_a_clean_error(repo, content):
-    folder = repo / ".earsie" / "tickets"
+    folder = repo / "tickets"
     folder.mkdir(parents=True)
     (folder / "LOC-1.json").write_text(content)
     for args in (["ticket", "list"], ["status", "LOC-1"], ["publish", "LOC-1"]):
@@ -315,8 +313,7 @@ def test_move_only_tidies_blank_lines_where_the_entry_was(repo):
 
 
 def test_a_broken_id_counter_file_is_a_clean_error(repo):
-    (repo / ".earsie").mkdir(exist_ok=True)
-    (repo / ".earsie" / "ids.json").write_text("{broken")
+    (repo / "ids.json").write_text("{broken")
     r = run("new", "-c", "platform", "-f", "login", "--text", "The platform shall log.")
     assert r.exit_code == 2 and "ids.json is not valid JSON" in r.output
 
@@ -527,7 +524,7 @@ def test_a_skill_copy_from_an_earlier_release_is_outdated_not_edited(repo):
     )
     if old.returncode != 0:
         pytest.skip("needs the earsie git history")
-    folder = repo / ".claude" / "skills" / "earsie"
+    folder = __import__("pathlib").Path.cwd() / ".claude" / "skills" / "earsie"
     folder.mkdir(parents=True)
     (folder / "SKILL.md").write_text(old.stdout)
     r = run("install", "--project", ".")

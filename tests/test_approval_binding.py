@@ -100,7 +100,7 @@ def test_publish_refuses_a_requirement_changed_after_approval(repo):
     assert "5 EUR" not in run("export", "LOC-1").output
     r = publish_yes("LOC-1")
     assert r.exit_code != 0
-    ticket = json.loads((repo / ".earsie" / "tickets" / "LOC-1.json").read_text())
+    ticket = json.loads((repo / "tickets" / "LOC-1.json").read_text())
     assert ticket["description"] == "All refunds."
 
 

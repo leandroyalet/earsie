@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from tests.conftest import run
 
@@ -36,7 +37,7 @@ def test_import_stores_a_snapshot(repo):
 
 def test_import_accepts_file_list_and_wrapper(repo):
     other = ISSUE | {"identifier": "ENG-13", "state": "Todo", "labels": ["x"], "description": None}
-    (repo / "issues.json").write_text(json.dumps({"issues": [ISSUE, other]}))
+    Path("issues.json").write_text(json.dumps({"issues": [ISSUE, other]}))  # from elsewhere
     r = run("import", "issues.json")
     assert r.exit_code == 0, r.output
     assert "2 issues stored" in r.output
