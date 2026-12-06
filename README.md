@@ -251,6 +251,17 @@ earsie ticket link ENG-124 --parent ENG-100 --yes
 earsie import issues.json            # issue JSON from anywhere else
 ```
 
+Reading needs no key when the issue comes from somewhere else, such as a
+Linear MCP server connected to Claude: `earsie import` stores it as `fetch`
+would. It takes one issue, a list, `{"issues": [...]}`, `{"nodes": [...]}` or
+`{"issue": {...}}`, with the state and labels as names or objects, and
+ignores fields it does not keep (comments, assignee, priority). Each issue
+must carry its `description` field (empty or null is fine), so a summary or
+a list entry is not stored as the ticket. The stored text is only as exact as
+the copy given to it: a later `fetch` with the key reports the ticket as
+changed if the copy differed. Writing to the tracker (`publish`, `ticket
+create`, `ticket link`) always needs the key.
+
 Commands that change a tracker show what they would send and send nothing
 without `--yes`. The preview already refuses what the write would refuse
 without asking the tracker: a parent in another tracker, a missing or

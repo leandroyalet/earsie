@@ -207,6 +207,7 @@ def test_a_fetch_that_changes_a_tickets_policy_says_so(repo):
     story = {
         "identifier": "ENG-7",
         "title": "Refunds",
+        "description": "",
         "labels": {"nodes": [{"name": "Acceptance"}]},
     }
     run("import", input=_json.dumps(story))

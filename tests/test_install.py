@@ -72,7 +72,7 @@ def test_doctor_in_a_repo(repo, monkeypatch):
     assert found["requirements"]["detail"].startswith("0 requirements, 0 scenarios")
     assert "linear" not in found  # no Linear in use, so no credential check
 
-    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T"}))
+    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T", "description": ""}))
     _, found = checks()
     assert found["linear"]["status"] == "warn"
     monkeypatch.setenv("LINEAR_API_KEY", "lin_api_x")
@@ -91,7 +91,7 @@ def test_doctor_reports_a_broken_config_and_online_failures(repo, monkeypatch):
 
     fake = FakeLinear(monkeypatch)
     fake.answer = lambda query, v: {"viewer": {"id": "u1"}}
-    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T"}))
+    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T", "description": ""}))
     _, found = checks("--online")
     assert found["linear access"]["status"] == "ok"
 

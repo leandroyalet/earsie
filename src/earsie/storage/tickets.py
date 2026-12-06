@@ -53,11 +53,14 @@ def directory(cfg: Config, provider: str) -> Path:
 
 
 def parse_payload(text: str) -> list[dict]:
-    """Accept one ticket object, a list of them, or {"issues": [...]} / {"nodes": [...]}."""
+    """Accept one ticket object, a list of them, {"issues": [...]} / {"nodes": [...]},
+    or {"issue": {...}} as some MCP servers return it."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
         raise TicketError(f"input is not valid JSON: {e}") from e
+    if isinstance(data, dict) and set(data) == {"issue"} and isinstance(data["issue"], dict):
+        data = data["issue"]
     if isinstance(data, dict):
         for key in ("issues", "nodes"):
             if isinstance(data.get(key), list):
@@ -82,8 +85,11 @@ def _nodes(value: object) -> list:
     return value if isinstance(value, list) else []
 
 
-def normalize(raw: dict, provider: str = "linear") -> Ticket:
-    """A ticket from issue JSON in the shape Linear returns (also accepted by `import`)."""
+def normalize(raw: dict, provider: str = "linear", whole: bool = False) -> Ticket:
+    """A ticket from issue JSON in the shape Linear returns (also accepted by `import`).
+
+    With `whole`, the issue must carry its description (null or empty is fine):
+    a summary or a list entry without one must not be stored as the ticket."""
     identifier = next(
         (
             v
@@ -100,6 +106,11 @@ def normalize(raw: dict, provider: str = "linear") -> Ticket:
     title = raw.get("title")
     if not isinstance(title, str) or not title.strip():
         raise TicketError(f"{identifier}: issue has no title")
+    if whole and "description" not in raw:
+        raise TicketError(
+            f"{identifier}: the issue has no 'description' field; import the whole issue "
+            "as the tracker gives it, not a summary or a list entry"
+        )
     description = raw.get("description") or ""
     if not isinstance(description, str):
         raise TicketError(f"{identifier}: description must be text")

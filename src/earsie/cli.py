@@ -630,14 +630,15 @@ def import_(
 ) -> None:
     """Store snapshots of tracker issues, and flag requirements whose issue changed.
 
-    Each issue needs an identifier (ENG-123) and a title; description, state,
-    labels, url and updatedAt are kept when present. Nothing is validated as a
-    requirement, and no requirement is edited.
+    Each issue needs an identifier (ENG-123), a title and its description field
+    (empty is fine, missing is not); state, labels, url, updatedAt, parent and
+    children are kept when present. Issues read through an MCP server work the
+    same way. Nothing is validated as a requirement, and no requirement is edited.
     """
     cfg = _load()
     try:
         raw = sys.stdin.read() if file is None or str(file) == "-" else file.read_text("utf-8")
-        items = [tickets.normalize(r) for r in tickets.parse_payload(raw)]
+        items = [tickets.normalize(r, whole=True) for r in tickets.parse_payload(raw)]
         for t in items:
             t.provider = tickets.provider_for(cfg, t.identifier)
         stored = ticket_service.store_all(cfg, items)

@@ -212,7 +212,7 @@ def test_add_component(repo):
 
 
 def test_add_component_refuses_a_team_key_in_use(repo):
-    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T"}))
+    run("import", input=json.dumps({"identifier": "ENG-1", "title": "T", "description": ""}))
     run("new", "-c", "platform", "-f", "x", "--source", "ENG-1", "--response", "log each event")
     r = run("add-component", "engine:ENG:the engine")
     assert r.exit_code == 2 and "team key" in r.output

@@ -73,8 +73,33 @@ you, and you never let it stand in for the user's decisions.
 
    Local tickets (`LOC-3`) need no fetch. If `fetch` exits with 3 because a
    credential is missing (`LINEAR_API_KEY`, `GITHUB_TOKEN`), tell the user
-   which one; do not try to work around it. A GitHub repo with no key in
-   `earsie.toml` must be added there by the user first.
+   which one. A GitHub repo with no key in `earsie.toml` must be added there
+   by the user first.
+
+   **Without a key, through the tracker's MCP server.** If the user has a
+   Linear (or GitHub) MCP server connected, you may read the issue with its
+   read tool (get issue, not search or list) and store it with `earsie
+   import`, so the user can work without the key:
+
+   ```sh
+   earsie import - --json <<'EOF'
+   <the tool's result, exactly as returned>
+   EOF
+   ```
+
+   - Pass the tool's JSON as it came: do not retype, shorten, summarise,
+     translate or reformat the description, since requirements are traced
+     to it by its hash. If the result is not JSON, build one object with
+     `identifier`, `title` and `description`, copying each character for
+     character, plus `state`, `labels`, `url`, `updatedAt`, `parent` and
+     `children` when the result gives them.
+   - If the description is missing or cut short (a summary, a list entry,
+     "…"), stop and tell the user; `import` refuses an issue with no
+     `description` field.
+   - Sub-tickets: read and import each one the same way.
+   - Tell the user the ticket was read through MCP. Writing back
+     (`publish`, `ticket create`, `ticket link`) still needs the key; never
+     use MCP write tools for it.
 2. See what the ticket needs:
 
    ```sh

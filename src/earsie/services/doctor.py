@@ -109,7 +109,8 @@ def run(start: Path | None = None, online: bool = False) -> list[Check]:
     if uses_linear or os.environ.get("LINEAR_API_KEY"):
         has_key = bool(os.environ.get("LINEAR_API_KEY", "").strip())
         add(OK if has_key else WARN, "linear", "LINEAR_API_KEY is set" if has_key
-            else "LINEAR_API_KEY is not set; fetch and publish cannot reach Linear")  # fmt: skip
+            else "LINEAR_API_KEY is not set; fetch and publish cannot reach Linear "
+                 "(issues read elsewhere can be stored with 'earsie import')")  # fmt: skip
     if uses_github:
         if any(os.environ.get(v, "").strip() for v in ("GITHUB_TOKEN", "GH_TOKEN")):
             add(OK, "github", "token set in the environment")
