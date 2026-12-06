@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections import Counter
+import re
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core.ears import Parsed, parse
-from ..core.model import ERROR, OFF, WARNING, Finding
+from ..core.model import ERROR, OFF, SHORT_HASH, WARNING, Finding, approval_hash
 from ..core.rules import quality
 from ..storage import requirements as store
 from ..storage import tickets
@@ -100,9 +101,33 @@ def _rel(path: Path, root: Path | None) -> str:
         return str(path)
 
 
-def check_sentence(text: str, cfg: Config) -> tuple[Parsed, list[Finding]]:
-    """EARS syntax plus quality rules for one sentence, with configured severities applied."""
-    parsed = parse(text, cfg.subjects)
+def check_sentence(
+    text: str, cfg: Config, folder: str | None = None
+) -> tuple[Parsed, list[Finding]]:
+    """EARS syntax plus quality rules for one sentence, with configured severities
+    applied. In a component folder, the subject must be that component's (or the
+    product's): EARS has one system name, and each component names its own."""
+    subjects = cfg.subjects_for(folder)
+    parsed = parse(text, subjects)
+    if subjects != cfg.subjects and any(f.rule == "ears-subject" for f in parsed.findings):
+        anywhere = parse(text, cfg.subjects)
+        if not any(f.rule == "ears-subject" for f in anywhere.findings):
+            found = (anywhere.subject or "").lower()
+            owner = next(
+                (c.folder for c in cfg.components if found in (s.lower() for s in c.subjects)),
+                "another component",
+            )
+            allowed = ", ".join(f"'{s}'" for s in subjects)
+            anywhere.findings.append(
+                Finding(
+                    "ears-subject",
+                    ERROR,
+                    f"'{anywhere.subject}' is the subject of component {owner}; "
+                    f"requirements in {folder} use {allowed}. Move it with 'earsie move' "
+                    "or change the subject.",
+                )
+            )
+            parsed = anywhere
     findings = list(parsed.findings)
     if parsed.response is not None:
         for f in quality(parsed, cfg.vague_extra, cfg.vague_ignore):
@@ -120,6 +145,26 @@ def _format_findings(entry: store.Entry, cfg: Config, duplicates: set[str]) -> l
 
     if entry.id in duplicates:
         error("format-duplicate-id", f"ID {entry.id} is used by more than one requirement.")
+    if entry.approved_hash and approval_hash(entry.text) != entry.approved_hash[:SHORT_HASH]:
+        error(
+            "approval-changed",
+            f"The sentence changed after it was approved (@ {entry.approved_hash}). Have it "
+            f"reviewed and run 'earsie approve {entry.id}', or restore the approved text.",
+        )
+    elif (
+        entry.meta.get("status") == "approved"
+        and not entry.approved_hash
+        and (severity := cfg.rule_severity.get("approval-unrecorded", WARNING)) != OFF
+    ):
+        out.append(
+            Finding(
+                "approval-unrecorded",
+                severity,
+                "Approved, but the approved text is not recorded (approved by an earlier "
+                f"earsie). Have it reviewed and run 'earsie approve {entry.id}' before "
+                "publishing it.",
+            )
+        )
 
     m = store.ID_RE.match(entry.id)
     base, derived = f"{m.group(1)}-{m.group(2)}", m.group(3) is not None
@@ -135,7 +180,18 @@ def _format_findings(entry: store.Entry, cfg: Config, duplicates: set[str]) -> l
             )
         elif src and src.group(1) != base:
             error("format-source", f"ID {entry.id} does not match its source {src.group(1)}.")
-        elif src and tickets.drift(cfg, base, src.group(2)) == tickets.CHANGED:
+        elif src and (state := tickets.drift(cfg, base, src.group(2))) == tickets.MISSING:
+            severity = cfg.rule_severity.get("snapshot-missing", WARNING)
+            if severity != OFF:
+                out.append(
+                    Finding(
+                        "snapshot-missing",
+                        severity,
+                        f"No stored copy of {base}, so a change to it cannot be detected; "
+                        f"run 'earsie fetch {base}' (or 'earsie import').",
+                    )
+                )
+        elif src and state == tickets.CHANGED:
             severity = cfg.rule_severity.get("source-changed", WARNING)
             if severity != OFF:
                 message = (
@@ -190,15 +246,18 @@ def check_repo(cfg: Config, paths: Iterable[Path] = ()) -> Report:
     duplicates = {i for i, n in counts.items() if n > 1}
 
     report = Report(root=cfg.root, problems=[p for p in problems if wanted(p.file)])
+    parsed_by_id: dict[int, Parsed] = {}
     for entry in entries:
         if not wanted(entry.file):
             continue
         findings = _format_findings(entry, cfg, duplicates)
         pattern = None
         if entry.text:
-            parsed, sentence_findings = check_sentence(entry.text, cfg)
+            parsed, sentence_findings = check_sentence(entry.text, cfg, cfg.folder_of(entry.file))
             pattern = parsed.pattern
             findings += sentence_findings
+            if entry.meta.get("status") != "deprecated" and parsed.response is not None:
+                parsed_by_id[len(report.results)] = parsed
         report.results.append(
             Result(
                 id=entry.id,
@@ -210,6 +269,8 @@ def check_repo(cfg: Config, paths: Iterable[Path] = ()) -> Report:
                 findings=findings,
             )
         )
+    _file_limits(cfg, report.results, parsed_by_id)
+    _duplicates(cfg, entries, report.results)
     from . import scenarios
 
     report.scenarios, feature_problems = scenarios.check(cfg, entries, wanted)
@@ -217,6 +278,93 @@ def check_repo(cfg: Config, paths: Iterable[Path] = ()) -> Report:
     if not selected:
         report.tickets = ticket_results(cfg, entries)
     return report
+
+
+def _same_text(text: str) -> str:
+    """A sentence compared for sameness: case, spacing and the final period aside."""
+    return " ".join(text.lower().rstrip().rstrip(".").split())
+
+
+def _duplicates(cfg: Config, entries: list[store.Entry], results: list[Result]) -> None:
+    """The same sentence in two live requirements: the later one is reported."""
+    severity = cfg.rule_severity.get("duplicate-requirement", WARNING)
+    if severity == OFF:
+        return
+
+    def order(e: store.Entry) -> tuple:
+        m = store.ID_RE.match(e.id)
+        return (m.group(1), int(m.group(2)), int(m.group(3) or 0)) if m else (e.id, 0, 0)
+
+    first: dict[str, store.Entry] = {}
+    for e in sorted(entries, key=order):
+        if e.text and e.meta.get("status") != "deprecated":
+            first.setdefault(_same_text(e.text), e)
+    for r in results:
+        if not r.text or r.status == "deprecated":
+            continue
+        original = first.get(_same_text(r.text))
+        if original is not None and (original.id, _rel(original.file, cfg.root)) != (r.id, r.file):
+            where = f"{_rel(original.file, cfg.root)}:{original.line}"
+            r.findings.append(
+                Finding(
+                    "duplicate-requirement",
+                    severity,
+                    f"The same sentence as {original.id} ({where}); deprecate one of them.",
+                )
+            )
+
+
+# A response that moves the system into another state or mode.
+_STATE_CHANGE = re.compile(
+    r"\b(?:enter|transition (?:to|into)|switch to|change to|go to|move to|return to)\b"
+    r".*\b(?:state|mode)\b",
+    re.I,
+)
+SET_SIZE = 3  # how many related requirements before a table or diagram reads better
+
+
+def _file_limits(cfg: Config, results: list[Result], parsed: dict[int, Parsed]) -> None:
+    """Rules over the requirements of one file, where EARS is not the best notation:
+    several requirements with the same trigger and different conditions (a decision
+    table) and several changes of state (a state-transition diagram). The finding
+    goes on the first requirement of the group, once."""
+    tables: dict[tuple, list[int]] = defaultdict(list)
+    states: dict[str | None, list[int]] = defaultdict(list)
+    for i, p in parsed.items():
+        clauses = dict(p.clauses)
+        if "when" in clauses and len(clauses) > 1:
+            key = (
+                results[i].file,
+                (p.subject or "").lower(),
+                " ".join(clauses["when"].lower().split()),
+            )
+            tables[key].append(i)
+        if _STATE_CHANGE.search(p.response or ""):
+            states[results[i].file].append(i)
+
+    def add(rule: str, group: list[int], message: str) -> None:
+        severity = cfg.rule_severity.get(rule, WARNING)
+        if severity != OFF:
+            results[group[0]].findings.append(Finding(rule, severity, message, "low"))
+
+    for (_, _, trigger), group in tables.items():
+        if len(group) >= SET_SIZE:
+            ids = ", ".join(results[i].id or "?" for i in group)
+            add(
+                "decision-table",
+                group,
+                f"{len(group)} requirements ({ids}) share the trigger '{trigger}' and differ "
+                "by their conditions; a decision table in the notes may state them more clearly.",
+            )
+    for group in states.values():
+        if len(group) >= SET_SIZE:
+            ids = ", ".join(results[i].id or "?" for i in group)
+            add(
+                "state-machine",
+                group,
+                f"{len(group)} requirements ({ids}) describe changes of state; a state-transition "
+                "diagram or table in the notes may be clearer.",
+            )
 
 
 def ticket_results(cfg: Config, entries: list[store.Entry]) -> list[TicketResult]:

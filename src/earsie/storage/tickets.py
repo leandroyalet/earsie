@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import difflib
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from ..core.model import SHORT_HASH, TICKET_KEY_RE, Ticket
 from ..core.sections import content_hash
 from .config import Config
+from .files import write_text_atomic
 
 LOCAL_DIR = Path(".earsie") / "tickets"
 
@@ -130,9 +131,6 @@ def _read(path: Path) -> Ticket | None:
         if not isinstance(data, dict):
             raise ValueError("expected a JSON object")
         ticket = Ticket.from_dict(data)
-        for name in ("identifier", "title", "description", "hash"):
-            if not isinstance(getattr(ticket, name), str):
-                raise ValueError(f"'{name}' must be text")
     except (ValueError, TypeError) as e:  # bad JSON, bad UTF-8, or missing fields
         raise TicketError(f"{path} cannot be read ({e}); fix or remove it", "data") from e
     if ticket.provider == "local":
@@ -143,12 +141,14 @@ def _read(path: Path) -> Ticket | None:
 
 
 def _write(path: Path, ticket: Ticket) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(ticket), indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(asdict(ticket), indent=2) + "\n")
 
 
 def load(cfg: Config, key: str, hash_prefix: str | None = None) -> Ticket | None:
-    """The latest version of a ticket, or the one whose content hash starts with `hash_prefix`."""
+    """The latest version of a ticket, or the one whose content hash starts with `hash_prefix`.
+    Only a ticket key (ENG-123) can name a stored ticket: anything else is None."""
+    if not TICKET_KEY_RE.match(key) or (hash_prefix and not hash_prefix.isalnum()):
+        return None
     folder = directory(cfg, provider_for(cfg, key))
     latest = _read(folder / f"{key}.json")
     if hash_prefix is None or (latest and latest.hash.startswith(hash_prefix)):
@@ -175,6 +175,8 @@ def save(cfg: Config, ticket: Ticket) -> tuple[str, Ticket | None]:
         outcome = "new"
     elif previous.hash == ticket.hash:
         outcome = "unchanged"
+        if replace(previous, fetched_at=ticket.fetched_at) == ticket:
+            return outcome, previous  # nothing new: the file stays as it is
     else:
         outcome = "changed"
         _write(folder / f"{ticket.identifier}@{previous.short_hash}.json", previous)

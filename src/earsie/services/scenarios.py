@@ -11,7 +11,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core import gherkin
-from ..core.gherkin import DRAFT_TAG, GHERKIN_WARNINGS, HEADER_RE, FeatureFile, Scenario
+from ..core.gherkin import (
+    APPROVED_TAG_RE,
+    DRAFT_TAG,
+    GHERKIN_WARNINGS,
+    HEADER_RE,
+    FeatureFile,
+    Scenario,
+)
 from ..core.model import ERROR, OFF, REQUIREMENT_ID_RE, WARNING, Finding
 from ..storage import features
 from ..storage import requirements as store
@@ -61,10 +68,21 @@ def requirement_tags(cfg: Config, sc: Scenario) -> list[str]:
     return out
 
 
-def _sound(ff: FeatureFile, sc: Scenario) -> bool:
-    """Approved and free of structural errors, so it can count as acceptance criteria."""
+def approval_hash(cfg: Config, sc: Scenario) -> str:
+    return sc.approval_hash(requirement_tags(cfg, sc))
+
+
+def approval_changed(cfg: Config, sc: Scenario) -> bool:
+    return sc.approval_changed(requirement_tags(cfg, sc))
+
+
+def _sound(cfg: Config, ff: FeatureFile, sc: Scenario) -> bool:
+    """Approved, unchanged since, and free of structural errors, so it can count as
+    acceptance criteria. A scenario approved before approvals were recorded counts;
+    publishing asks for its approval to be recorded first."""
     return (
         not sc.draft
+        and not approval_changed(cfg, sc)
         and not any(f.severity == ERROR for f in sc.findings)
         and not any(f.severity == ERROR for _, f in ff.problems)
     )
@@ -109,6 +127,7 @@ def check(
                             f"@{req_id} is deprecated.",
                         )
                     )
+            found += _approval_findings(cfg, path, sc)
             results.append(
                 ScenarioResult(
                     str(path.relative_to(cfg.root)),
@@ -122,9 +141,60 @@ def check(
     return results, problems
 
 
+def _approval_findings(cfg: Config, path: Path, sc: Scenario) -> list[Finding]:
+    if sc.draft:
+        return []
+    rel = path.relative_to(cfg.root)
+    if approval_changed(cfg, sc):
+        return [
+            Finding(
+                "approval-changed",
+                ERROR,
+                f"The scenario changed after it was approved (@approved-{sc.approved_hash}). "
+                f"Have it reviewed and run 'earsie approve {rel}', or restore the approved text.",
+            )
+        ]
+    if sc.approved_hash is None:
+        return [
+            Finding(
+                "approval-unrecorded",
+                WARNING,
+                "No @draft, so it counts as approved, but no approval is recorded. Have it "
+                f"reviewed and run 'earsie approve {rel}' before publishing it.",
+            )
+        ]
+    return []
+
+
+def changed(cfg: Config, requirement_ids: set[str]) -> list[str]:
+    """Approved scenarios of these requirements changed since their approval."""
+    return [
+        f"'{sc.name}' in {path.relative_to(cfg.root)}"
+        for path, ff in features.load_all(cfg)
+        for sc in ff.scenarios
+        if not sc.draft
+        and approval_changed(cfg, sc)
+        and set(requirement_tags(cfg, sc)) & requirement_ids
+    ]
+
+
+def unrecorded(cfg: Config, requirement_ids: set[str]) -> list[str]:
+    """Scenarios that would be published but whose approval is not recorded."""
+    out = []
+    for path, ff in features.load_all(cfg):
+        for sc in ff.scenarios:
+            if (
+                _sound(cfg, ff, sc)
+                and sc.approved_hash is None
+                and set(requirement_tags(cfg, sc)) & requirement_ids
+            ):
+                out.append(f"'{sc.name}' in {path.relative_to(cfg.root)}")
+    return out
+
+
 def covered(cfg: Config) -> set[str]:
     """Requirement IDs covered by at least one approved scenario with no errors."""
-    return {i for _, ff in features.load_all(cfg) for sc in ff.scenarios if _sound(ff, sc)
+    return {i for _, ff in features.load_all(cfg) for sc in ff.scenarios if _sound(cfg, ff, sc)
             for i in requirement_tags(cfg, sc)}  # fmt: skip
 
 
@@ -147,20 +217,28 @@ def by_requirement(cfg: Config) -> dict[str, list[dict]]:
 def published(cfg: Config, requirement_ids: set[str]) -> list[str]:
     """Approved scenarios covering any of these requirements, as published text.
 
-    A file's Background goes once before its scenarios, so they read correctly.
+    A file's Background goes once before its scenarios, and a Rule's Background
+    before the scenarios of that Rule, so they read correctly.
     """
     blocks = []
     for _, ff in features.load_all(cfg):
         chosen = [
             sc
             for sc in ff.scenarios
-            if _sound(ff, sc) and set(requirement_tags(cfg, sc)) & requirement_ids
+            if _sound(cfg, ff, sc) and set(requirement_tags(cfg, sc)) & requirement_ids
         ]
         if not chosen:
             continue
         if ff.background:
             blocks.append(ff.background_text())
-        blocks += [sc.text() for sc in chosen]
+        rule = ""
+        for sc in chosen:
+            if sc.rule != rule and sc.rule:  # the Rule, then its Background
+                blocks.append(f"Rule: {sc.rule}")
+                if sc.rule_background:
+                    blocks.append(sc.rule_background)
+            rule = sc.rule
+            blocks.append(sc.text())
     return blocks
 
 
@@ -171,7 +249,8 @@ class Approval:
 
 
 def approve(cfg: Config, path: Path, names: list[str] | None = None) -> Approval:
-    """Remove @draft from scenarios with no errors. Only the user runs this."""
+    """Approve scenarios with no errors: @draft goes and @approved-<hash> records
+    what was approved. Only the user runs this."""
     out = Approval()
     path = path.resolve()
     if not path.is_file() or path.suffix != ".feature":
@@ -190,23 +269,27 @@ def approve(cfg: Config, path: Path, names: list[str] | None = None) -> Approval
     unknown = wanted - {sc.name for sc in ff.scenarios}
     out.problems += [f"no scenario named '{n}'" for n in sorted(unknown)]
 
-    lines: set[int] = set()
+    stamps: list[tuple[list[int], int, str]] = []
     refused = False
     for sc, result in zip(ff.scenarios, results, strict=True):
         if wanted and sc.name not in wanted:
             continue
-        if any(f.severity == ERROR for f in result.findings):
+        blocking = [
+            f for f in result.findings if f.severity == ERROR and f.rule != "approval-changed"
+        ]
+        if blocking:
             out.problems.append(f"'{sc.name}' not approved, it has errors")
             refused = True
             continue
-        if not sc.draft:
-            continue
-        lines.update(sc.tag_lines)
+        if not sc.draft and sc.approved_hash == approval_hash(cfg, sc):
+            continue  # approved, and unchanged since
+        own = [n for n in sc.tag_lines if n not in ff.header_tag_lines]
+        stamps.append((own, sc.line, approval_hash(cfg, sc)))
         out.approved.append(sc.name)
+    features.stamp_approved(path, stamps)
     if not wanted and not refused:
         # The whole file is approved: also @draft on Feature and Rule tag lines.
-        lines.update(ff.header_tag_lines)
-    features.remove_draft_tags(path, lines)
+        features.remove_draft_tags(path, set(features.load(path).header_tag_lines))
 
     still = {sc.name for sc in features.load(path).scenarios if sc.draft}
     for name in [n for n in out.approved if n in still]:
@@ -268,6 +351,11 @@ class _Input:
 def _read(cfg: Config, text: str, entries: list[store.Entry], out: Written) -> _Input:
     """Parse the given scenarios, check them, and tag each one @draft."""
     lines = textwrap.dedent(text.replace("\r\n", "\n")).strip("\n").split("\n")
+    # Only `earsie approve` records an approval: an @approved tag given here is dropped.
+    lines = [
+        APPROVED_TAG_RE.sub("", line).rstrip() if line.lstrip().startswith("@") else line
+        for line in lines
+    ]
     for n, keyword in _headers(lines):
         if keyword in _BLOCKS:
             out.problem(
@@ -282,6 +370,7 @@ def _read(cfg: Config, text: str, entries: list[store.Entry], out: Written) -> _
 
     statuses = {e.id: e.meta.get("status") for e in entries}
     names = Counter(sc.name for sc in ff.scenarios)
+    untagged: list[int] = []  # 0-based lines of Scenario headers that need a @draft line
     for sc in ff.scenarios:
         own = [n - 1 for n in sc.tag_lines if n < sc.line]
         found = _configured(cfg, sc.findings)
@@ -320,7 +409,12 @@ def _read(cfg: Config, text: str, entries: list[store.Entry], out: Written) -> _
             comment = re.search(r"\s#", lines[i])
             at = comment.start() if comment else len(lines[i].rstrip())
             lines[i] = f"{lines[i][:at]} {DRAFT_TAG}{lines[i][at:]}"
+        elif not sc.draft:
+            # No tag line above it (its tags may be on its Examples): a new one.
+            untagged.append(sc.line - 2)
         out.scenarios.append(ScenarioResult(None, sc.line - 1, sc.name, ids, True, found))
+    for i in sorted(untagged, reverse=True):
+        lines.insert(i, _indent_of(lines[i]) + DRAFT_TAG)
     return _Input(lines, ff.scenarios)
 
 
@@ -436,7 +530,7 @@ def _same(old: list[str], new: list[str]) -> bool:
     def norm(lines: list[str]) -> list[str]:
         out = []
         for line in lines:
-            words = [w for w in line.split() if w != DRAFT_TAG]
+            words = [w for w in line.split() if w != DRAFT_TAG and not APPROVED_TAG_RE.fullmatch(w)]
             if words:
                 out.append(" ".join(words))
         return out
@@ -491,3 +585,133 @@ def edit(cfg: Config, path: Path, name: str, text: str) -> Written:
         out.written = True
     _locate(cfg, path, out)
     return out
+
+
+# ---------------------------------------------------------------- moving with requirements
+
+
+@dataclass
+class Moved:
+    names: list[str] = field(default_factory=list)  # scenarios moved
+    kept: list[str] = field(default_factory=list)  # why the others stayed
+
+
+def move_with(cfg: Config, origin: Path, target: Path, moved_ids: set[str]) -> Moved:
+    """After requirements moved from one feature to another, move the scenarios
+    that test only them, as they are (tags and approvals included). A scenario
+    that also tests a requirement that stays, or that would lose its file's
+    Background or Rule, or whose name the target already has, stays."""
+    out = Moved()
+    if not origin.is_file() or origin.resolve() == target.resolve():
+        return out
+    ff = features.load(origin)
+    lines, newline = store.read_lines(origin)
+    ours = [
+        (i, sc) for i, sc in enumerate(ff.scenarios) if set(requirement_tags(cfg, sc)) & moved_ids
+    ]
+    if not ours:
+        return out
+    where = _rel(cfg, origin)
+    why = _unsafe(lines, ff, "it")
+    if not why and target.is_file():
+        target_lines = store.read_lines(target)[0]
+        why = _unsafe(target_lines, features.load(target), _rel(cfg, target))
+    if why:
+        out.kept = [f"'{sc.name}' is left in {where}: {why}; move it by hand" for _, sc in ours]
+        return out
+    taken = {sc.name for sc in features.load(target).scenarios} if target.is_file() else set()
+    spans = []
+    for i, sc in ours:
+        others = sorted(set(requirement_tags(cfg, sc)) - moved_ids)
+        if others:
+            out.kept.append(
+                f"'{sc.name}' also tests {', '.join(others)}, which stays; it is left in {where}"
+            )
+        elif sc.name in taken:
+            out.kept.append(
+                f"'{sc.name}' is left in {where}: {_rel(cfg, target)} already has a scenario "
+                f"named '{sc.name}'"
+            )
+        else:
+            spans.append(_span(lines, ff, i))
+            out.names.append(sc.name)
+    if not spans:
+        return out
+
+    indent = "  "
+    if target.is_file() and (existing := features.load(target).scenarios):
+        indent = _indent_of(store.read_lines(target)[0][existing[-1].line - 1])
+    block: list[str] = []
+    for start, end in spans:
+        own = textwrap.dedent("\n".join(lines[start - 1 : end])).split("\n")
+        block += [*([""] if block else []), *_indented(own, indent)]
+    features.append_scenarios(target, _feature_title(target.with_suffix(".md")), block)
+
+    store.write_lines(origin, _without(lines, spans), newline)
+    return out
+
+
+def _unsafe(lines: list[str], ff: FeatureFile, name: str) -> str | None:
+    """Why scenarios cannot be moved out of, or into, this file as they are:
+    errors, or a Background or Rule that would change what they mean."""
+    if any(f.severity == ERROR for _, f in ff.problems):
+        return f"{name} has errors"
+    blocks = sorted({kw for _, kw in _headers(lines) if kw in ("Background", "Rule")})
+    if blocks:
+        return f"{name} has a {' and a '.join(blocks)}"
+    if ff.header_tag_lines:
+        return f"{name} has tags on its Feature line, which its scenarios inherit"
+    return None
+
+
+def _without(lines: list[str], spans: list[tuple[int, int]]) -> list[str]:
+    """The lines with these spans (1-based, inclusive) taken out, leaving one
+    blank line where each was, and none piling up at the end."""
+    lines = list(lines)
+    for start, end in sorted(spans, reverse=True):
+        del lines[start - 1 : end]
+        while (
+            1 < start <= len(lines)
+            and not lines[start - 2].strip()
+            and not lines[start - 1].strip()
+        ):
+            del lines[start - 1]
+    while len(lines) > 1 and not lines[-1].strip() and not lines[-2].strip():
+        lines.pop()
+    return lines
+
+
+@dataclass
+class Removed:
+    file: str
+    name: str
+    status_before: str
+
+
+class Refused(Exception):
+    """A request earsie will not carry out as asked; nothing was changed."""
+
+
+def remove(cfg: Config, path: Path, name: str) -> Removed:
+    """Take one scenario, with its own tags, out of a .feature file. The rest of
+    the file is kept. Refused when the file has errors or the name is not unique."""
+    from .requirements import NotFoundError
+
+    path = path.resolve()
+    if path.suffix != ".feature" or not path.is_file():
+        raise NotFoundError(f"{path} is not a .feature file")
+    if cfg.requirements_dir.resolve() not in path.parents:
+        raise NotFoundError(f"{path} is not under {cfg.requirements_dir}")
+    rel = _rel(cfg, path)
+    ff = features.load(path)
+    matches = [i for i, sc in enumerate(ff.scenarios) if sc.name == name]
+    if not matches:
+        raise NotFoundError(f"{rel} has no scenario named '{name}'")
+    if len(matches) > 1:
+        raise Refused(f"{rel} has several scenarios named '{name}'; rename one first")
+    if any(f.severity == ERROR for _, f in ff.problems):
+        raise Refused(f"{rel} has errors; fix them first (earsie check)")
+    lines, newline = store.read_lines(path)
+    store.write_lines(path, _without(lines, [_span(lines, ff, matches[0])]), newline)
+    old = ff.scenarios[matches[0]]
+    return Removed(rel, name, "draft" if old.draft else "approved")

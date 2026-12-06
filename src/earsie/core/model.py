@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
@@ -14,6 +15,12 @@ TICKET_KEY_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)$")
 # PLAT-001 (component prefix) or ENG-123.1 (derived from a ticket)
 REQUIREMENT_ID_RE = re.compile(r"^([A-Z][A-Z0-9]*)-(\d+)(?:\.(\d+))?$")
 SHORT_HASH = 7
+
+
+def approval_hash(text: str) -> str:
+    """What `- status: approved @ <hash>` records: the sentence that was approved,
+    with spacing and line breaks normalised."""
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()[:SHORT_HASH]
 
 
 @dataclass(frozen=True)
@@ -95,6 +102,23 @@ class Ticket:
 
     @classmethod
     def from_dict(cls, data: dict) -> Ticket:
-        """Read a stored ticket, including files written before the newer fields existed."""
+        """Read a stored ticket, including files written before the newer fields existed.
+        Raises ValueError naming the first field of the wrong type."""
         names = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in names})
+        ticket = cls(**{k: v for k, v in data.items() if k in names})
+        for name in _TEXT:
+            if not isinstance(getattr(ticket, name), str):
+                raise ValueError(f"'{name}' must be text")
+        for name in _OPTIONAL_TEXT:
+            if not isinstance(getattr(ticket, name), str | None):
+                raise ValueError(f"'{name}' must be text or null")
+        for name in _TEXT_LISTS:
+            value = getattr(ticket, name)
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ValueError(f"'{name}' must be a list of text")
+        return ticket
+
+
+_TEXT = ("identifier", "title", "description", "fetched_at", "hash", "provider")
+_OPTIONAL_TEXT = ("state", "url", "updated_at", "external_id", "parent", "project", "kind")
+_TEXT_LISTS = ("labels", "children")

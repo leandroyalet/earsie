@@ -196,3 +196,25 @@ def test_policy_config_errors(repo, block, message):
         append_config(repo, block)
     r = run("check")
     assert r.exit_code == 2 and message in r.output, r.output
+
+
+def test_a_fetch_that_changes_a_tickets_policy_says_so(repo):
+    import json as _json
+
+    from tests.conftest import run
+
+    with_policies(repo)
+    story = {
+        "identifier": "ENG-7",
+        "title": "Refunds",
+        "labels": {"nodes": [{"name": "Acceptance"}]},
+    }
+    run("import", input=_json.dumps(story))
+    epic = {**story, "children": {"nodes": [{"identifier": "ENG-8"}]}}
+    r = run("import", "--json", input=_json.dumps(epic))
+    [row] = _json.loads(r.stdout)["tickets"]
+    assert row["policy_changed"] == {"from": "story", "to": "epic"}
+    r = run("import", input=_json.dumps(story))
+    assert "policy changed: epic -> story" in r.stdout
+    r = run("import", "--json", input=_json.dumps(story))
+    assert _json.loads(r.stdout)["tickets"][0]["policy_changed"] is None

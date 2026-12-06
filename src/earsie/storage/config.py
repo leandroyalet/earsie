@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import tomllib
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from ..core import policy as pol
 from ..core.model import ERROR, OFF, WARNING
+from ..core.rules import CONFIGURABLE_RULES
+from .files import write_text_atomic
 
 CONFIG_NAME = "earsie.toml"
 FORMAT = 1  # version of the earsie.toml and repo layout this earsie understands
@@ -58,6 +61,22 @@ class Config:
         for c in self.components:
             out.extend(c.subjects)
         return tuple(dict.fromkeys(out))
+
+    def subjects_for(self, folder: str | None) -> tuple[str, ...]:
+        """The subjects a requirement in a component folder may use: the
+        component's own and the product's. Any declared one outside a component."""
+        comp = next((c for c in self.components if c.folder == folder), None)
+        if comp is None:
+            return self.subjects
+        return tuple(dict.fromkeys((*comp.subjects, *self.product_subjects)))
+
+    def folder_of(self, path: Path) -> str | None:
+        """The component folder a requirements file is in, if any."""
+        try:
+            parts = path.resolve().relative_to(self.requirements_dir.resolve()).parts
+        except ValueError:
+            return None
+        return parts[0] if len(parts) > 1 else None
 
     @property
     def prefixes(self) -> frozenset[str]:
@@ -156,6 +175,13 @@ def parse(root: Path, text: str) -> Config:
 
     severities = {}
     for rule, sev in _table(data.get("rules", {}), f"{path}: [rules]").items():
+        if rule not in CONFIGURABLE_RULES:
+            near = difflib.get_close_matches(rule, CONFIGURABLE_RULES, n=1)
+            hint = f"; did you mean '{near[0]}'?" if near else ""
+            raise ConfigError(
+                f"{path}: [rules] unknown rule '{rule}'{hint} EARS syntax and format rules "
+                "are always errors; see 'earsie config' for the rules that can be set"
+            )
         if not isinstance(sev, str) or sev not in (OFF, WARNING, ERROR):
             raise ConfigError(f'{path}: [rules] {rule} must be "off", "warning" or "error"')
         severities[rule] = sev
@@ -219,6 +245,11 @@ def _policies(data: dict, path: Path):
         for k, v in needs.items():
             if not isinstance(v, str) or v not in pol.NEEDS:
                 raise ConfigError(f'{where} {k} must be "required", "optional" or "none"')
+        if needs["gherkin"] == pol.REQUIRED and needs["ears"] == pol.NONE:
+            raise ConfigError(
+                f'{where}: gherkin = "required" needs requirements to cover, but ears = "none"; '
+                'set ears to "required" or "optional"'
+            )
         policies[name] = pol.Policy(name, needs["ears"], needs["gherkin"])
 
     def known(name: object, where: str) -> str:
@@ -350,7 +381,18 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
         '# pronoun = "warning"',
         '# passive-voice = "warning"',
         '# misplaced-clause = "warning"',
+        "# Where EARS reaches its limits (see the README):",
+        '# multiple-sentences = "warning"',
+        '# multiple-triggers = "warning"',
+        '# too-many-conditions = "warning"',
+        '# formula = "warning"',
+        '# constraint = "warning"',
+        '# decision-table = "warning"',
+        '# state-machine = "warning"',
+        '# duplicate-requirement = "warning"',
         '# source-changed = "warning"',
+        '# snapshot-missing = "warning"',
+        '# approval-unrecorded = "warning"',
         '# policy-ears-missing = "warning"',
         '# policy-gherkin-missing = "warning"',
         "",
@@ -399,4 +441,4 @@ def add_component(root: Path, component: Component) -> None:
             f"{e}\nNothing was changed. earsie.toml declares its components in a way "
             "add-component cannot extend; add the [[components]] block by hand"
         ) from e
-    path.write_text(text, encoding="utf-8")
+    write_text_atomic(path, text)

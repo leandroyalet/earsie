@@ -156,3 +156,18 @@ def test_linear_rate_limit_is_reported(repo, monkeypatch):
         Linear("lin_api_x").get("ENG-1")
     monkeypatch.setenv("LINEAR_API_KEY", "lin_api_x")
     assert run("fetch", "ENG-1").exit_code == 3
+
+
+def test_a_local_ticket_can_be_closed_and_reopened(repo):
+    run("ticket", "create", "local", "--title", "Refunds", "--description", "All refunds.")
+    r = run("ticket", "edit", "LOC-1", "--state", "closed", "--json")
+    out = json.loads(r.stdout)
+    assert r.exit_code == 0 and out["ticket"]["state"] == "closed"
+    assert out["outcome"] == "unchanged"  # the state is not part of the content hash
+    assert (
+        json.loads(run("ticket", "show", "LOC-1", "--json").stdout)["ticket"]["state"] == "closed"
+    )
+    run("ticket", "edit", "LOC-1", "--state", "open")
+    assert json.loads(run("ticket", "show", "LOC-1", "--json").stdout)["ticket"]["state"] == "open"
+    r = run("ticket", "edit", "LOC-1", "--state", "  ", "--json")
+    assert (r.exit_code, json.loads(r.stdout)["error"]["code"]) == (2, "usage")

@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from tests.conftest import run
+from tests.conftest import publish_yes, run
 from tests.fake_github import FakeGitHub
 from tests.test_tickets import append_config
 
@@ -95,7 +95,7 @@ def test_publish_to_github(github, repo):
     assert run("fetch", "BGH-7").exit_code == 0
     run("new", "-c", "billing-app", "-f", "refunds", "--source", "BGH-7", "--text", SENTENCE)
     run("approve", "BGH-7.1")
-    r = run("publish", "BGH-7", "--yes")
+    r = publish_yes("BGH-7")
     assert r.exit_code == 0, r.output
     assert github.issues[("acme/billing", 7)]["body"] == (
         f"Refunds over 500 EUR need a manager.\n\n## Requirements (EARS)\n\n1. {SENTENCE}\n"
@@ -109,7 +109,7 @@ def test_publish_refuses_a_body_over_githubs_limit(github, repo):
     run("fetch", "BGH-7")
     run("new", "-c", "billing-app", "-f", "refunds", "--source", "BGH-7", "--text", SENTENCE)
     run("approve", "BGH-7.1")
-    r = run("publish", "BGH-7", "--yes")
+    r = publish_yes("BGH-7")
     assert r.exit_code == 1 and "65536" in r.output and github.writes() == []
 
 

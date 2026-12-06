@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from ..core.gherkin import DRAFT_TAG, FeatureFile, parse
+from ..core.gherkin import APPROVED_PREFIX, APPROVED_TAG_RE, DRAFT_TAG, FeatureFile, parse
 from .config import Config
 from .requirements import read_lines, write_lines
 
 _DRAFT = re.compile(rf"(?<!\S){re.escape(DRAFT_TAG)}(?!\S)[ \t]*")
+_APPROVED = re.compile(rf"{APPROVED_TAG_RE.pattern}[ \t]*")
 
 
 def files(cfg: Config) -> list[Path]:
@@ -48,6 +49,52 @@ def remove_draft_tags(path: Path, lines_with_tags: set[int]) -> None:
         else:
             del lines[n - 1]
     write_lines(path, lines, newline)
+
+
+def stamp_approved(path: Path, stamps: list[tuple[list[int], int, str]]) -> None:
+    """Mark scenarios approved. `stamps` holds (tag lines, Scenario line, hash),
+    lines counted from 1. Each tag line loses @draft and any earlier
+    @approved-<hash>; @approved-<hash> goes at the end of the last tag line above
+    the Scenario line (before a comment), or on a new line above it if there is
+    none. Other tags, comments, line endings and the rest of the file are kept."""
+    lines, newline = read_lines(path)
+    for tag_lines, header, digest in sorted(stamps, key=lambda s: s[1], reverse=True):
+        stamp = f"{APPROVED_PREFIX}{digest}"
+        last = max((n for n in tag_lines if n < header), default=None)
+        for n in sorted(tag_lines, reverse=True):
+            if n != last:
+                _strip_approval_tags(lines, n)
+                continue
+            code, rest = _split_comment(lines[n - 1])
+            code = _APPROVED.sub("", _DRAFT.sub("", code))
+            lines[n - 1] = f"{code.rstrip()} {stamp}" if code.strip() else _indent(code) + stamp
+            lines[n - 1] += rest
+        if last is None:
+            lines.insert(header - 1, _indent(lines[header - 1]) + stamp)
+    write_lines(path, lines, newline)
+
+
+def _indent(line: str) -> str:
+    return line[: len(line) - len(line.lstrip())]
+
+
+def _split_comment(line: str) -> tuple[str, str]:
+    """(tags, comment): the comment keeps the space before its '#'."""
+    comment = re.search(r"(?:^|\s)#", line)
+    return (line[: comment.start()], line[comment.start() :]) if comment else (line, "")
+
+
+def _strip_approval_tags(lines: list[str], n: int) -> None:
+    """Remove @draft and @approved-<hash> from tag line n (1-based); drop it if empty."""
+    line = lines[n - 1]
+    code, rest = _split_comment(line)
+    code = _APPROVED.sub("", _DRAFT.sub("", code))
+    if code.strip():
+        lines[n - 1] = code.rstrip() + rest
+    elif rest.strip():
+        lines[n - 1] = _indent(line) + rest.strip()
+    else:
+        del lines[n - 1]
 
 
 def append_scenarios(path: Path, feature_title: str, block: list[str]) -> bool:

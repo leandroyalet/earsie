@@ -46,6 +46,7 @@ requirements/
 .earsie/
   ids.json               # ID counters, so numbers are never reused
   tickets/LOC-1.json     # local tickets, if you use them
+  sources/linear/ENG-123.json   # ticket snapshots (the default place; see sources_dir)
 ```
 
 ```sh
@@ -56,6 +57,17 @@ earsie init --name acme \
 
 Each component declares a folder, an ID prefix and the subject phrases allowed
 before `shall`. Run `earsie init` with no options to be asked for them.
+Snapshots of tickets go in `.earsie/sources` unless you choose otherwise: kept
+in the repo, every clone and CI see the same snapshots and get the same
+findings. (Repos made by earsie before 0.3.1 may keep them in
+`~/.earsie/<name>/sources`; `check` reports a requirement whose ticket has no
+snapshot on this machine.)
+
+Commands that change the repo run one at a time: a second one waits for the
+first, so commands run in parallel (as agents do) cannot reuse an ID or lose
+a write. Every file is written whole or not at all. The lock is a file in the
+working tree's git folder (`.git/earsie.lock`), or `.earsie/earsie.lock`
+outside git.
 
 ## Requirement entries
 
@@ -68,10 +80,18 @@ When a user signs in, the platform shall record the sign-in time.
 Free-form notes, ignored by the checker.
 ```
 
-- `status` is `draft`, `approved` or `deprecated`.
+- `status` is `draft`, `approved` or `deprecated`. `earsie approve` writes
+  `- status: approved @ 3f9a1c2`: a hash of the sentence it approved. If the
+  sentence changes afterwards (spacing aside), `check` reports
+  `approval-changed` as an error and `publish` leaves the requirement out
+  until it is approved again. A requirement approved by an earlier earsie,
+  with no hash, still counts as approved; `check` warns
+  (`approval-unrecorded`) and `publish` waits for `earsie approve` to record it.
 - Requirements derived from a ticket are named `<TICKET>.<n>` (for example
   `ENG-123.2`) and carry `- source: ENG-123 @ <hash>`.
-- Level-3 headings are reserved for requirement IDs.
+- Level-3 headings are reserved for requirement IDs. A `README.md` anywhere
+  under `requirements/` is not read as requirements, so `readme` is not a
+  feature name.
 
 ```sh
 earsie new                 # guided: pick a pattern, fill the slots
@@ -90,6 +110,11 @@ earsie add-component "mobile-app:MOB:the mobile app"
 ```
 
 `new` writes a requirement only if it has no errors, and always as `draft`.
+`move` also moves the scenarios that test only the moved requirements, with
+their tags and approvals. A scenario stays where it is, and `move` says so,
+when it also tests a requirement that stays, when its file or the target file
+has a Background, a Rule or errors, when its Feature line has tags it
+inherits, or when the target already has a scenario of that name.
 `edit` replaces a requirement's sentence with the one you give, under the same
 rule; the ID, source and notes stay. An edited `approved` requirement goes back
 to `draft`, to be approved again, and a `deprecated` one is not edited.
@@ -115,7 +140,8 @@ the `.feature` file beside that requirement's `.md` file, which is created if
 needed. Nothing is written if anything has an error, and the scenario is
 written as given, only re-indented. `earsie scenario edit` replaces one
 scenario by name and keeps the rest of the file; an approved scenario becomes
-a draft again. `Feature`, `Background` and `Rule` lines are written by hand.
+a draft again. `earsie scenario remove` takes one scenario out, with its own
+tags. `Feature`, `Background` and `Rule` lines are written by hand.
 
 ```sh
 earsie scenario add --input - <<'EOF'
@@ -137,9 +163,16 @@ derived ID (`@ENG-123.1`) or one with a component prefix (`@PLAT-001`); other
 tags, such as ticket keys (`@ENG-123`), are left alone. Tags on `Examples`
 count for their scenario. `@draft` marks a scenario not yet approved;
 `earsie approve requirements/billing-app/refunds.feature [--scenario NAME]`
-removes it from scenarios with no errors, changing nothing else in the file.
-Only approved scenarios with no errors count as acceptance criteria. `earsie
-trace` lists the scenarios of each requirement.
+removes it from scenarios with no errors and records what was approved as
+`@approved-<hash>` (its requirement tags, name and steps, and the Backgrounds
+published with it, and its Rule), changing nothing else in the file. A scenario changed after its approval is an
+`approval-changed` error and counts as nothing until it is approved again;
+one with neither `@draft` nor `@approved-...` (written by hand, or approved by
+an earlier earsie) counts as approved, with an `approval-unrecorded` warning,
+and is published only after `earsie approve` records it. `scenario add` and
+`scenario edit` drop any `@approved-...` tag they are given. Only approved
+scenarios with no errors count as acceptance criteria. `earsie trace` lists
+the scenarios of each requirement.
 
 ## Tickets and policies
 
@@ -181,8 +214,14 @@ earsie ticket list             # stored tickets with policy and parent
 earsie ticket create local --title "Refunds" --description "..."
 earsie ticket create local --title "Manager approval" --parent LOC-1 --label acceptance
 earsie ticket edit LOC-2 --description "..."
+earsie ticket edit LOC-2 --state closed   # policies can match the state
 earsie ticket link LOC-3 --parent LOC-1
 ```
+
+Ticket keys are read in any case (`eng-100` is `ENG-100`) by every command.
+Labels, state and sub-tickets can change a ticket's policy: when a fetch or
+import does, it says `policy changed: story -> epic` (`policy_changed` in
+JSON), because the next publish follows the new policy.
 
 `check` reports unmet policies as `policy-ears-missing` and
 `policy-gherkin-missing` (warnings by default). A ticket's EARS need is met by
@@ -213,7 +252,9 @@ earsie import issues.json            # issue JSON from anywhere else
 ```
 
 Commands that change a tracker show what they would send and send nothing
-without `--yes`.
+without `--yes`. The preview already refuses what the write would refuse
+without asking the tracker: a parent in another tracker, a missing or
+undeclared team (`[providers.linear] teams`), a repo with no key.
 
 **Linear.** Create a personal API key (Settings > Account > Security &
 Access): Read to fetch, Read and Write to create, link and publish. Restrict
@@ -247,8 +288,8 @@ Ticket keys must not be the same as a component prefix.
 ## Publishing
 
 ```sh
-earsie publish ENG-123          # fetch, check, and show the change
-earsie publish ENG-123 --yes    # write it
+earsie publish ENG-123                        # fetch, check, show the change and its plan
+earsie publish ENG-123 --yes --plan 3f9a1c2b7e0d  # write exactly that change
 earsie export ENG-123           # the same sections, to paste by hand
 ```
 
@@ -264,9 +305,22 @@ to review, and the next publish keeps it, above the sections.
 
 It refuses when nothing is approved, when the ticket changed after a
 requirement was written (review it first), or when the policy is not met
-(`--allow-incomplete` overrides). Before writing it checks that the ticket did
-not change meanwhile; afterwards it fetches the ticket again and warns if the
-tracker reformatted the sections.
+(`--allow-incomplete` overrides).
+
+The preview ends with a plan: a digest of the ticket as read and of the
+description to write. `--yes` needs that plan, and writes nothing if the
+change is no longer the one you reviewed (a requirement approved, edited or
+deprecated since, or the ticket edited in the tracker); run the preview again.
+Right before writing it reads the ticket once more, and afterwards it fetches
+it again and warns if the tracker reformatted the sections.
+
+When none of a ticket's requirements is approved any more (all deprecated,
+say) but the ticket still shows the sections, the plan removes them.
+
+Scenarios are published in a fence longer than any run of backticks inside
+them, so a doc string in ```` ``` ```` cannot end it early. A file's Background
+comes first; scenarios inside a Rule follow a `Rule:` line and that Rule's
+Background.
 
 ## Configuration reference
 
@@ -277,14 +331,14 @@ exit code 2 and a message naming the key.
 | Key | Meaning |
 |---|---|
 | `format` | The file format, `1`. A newer number is refused. |
-| `sources_dir` | Where ticket snapshots go: a path in the repo (committed with it) or outside it. |
+| `sources_dir` | Where ticket snapshots go: a path in the repo (committed with it; `init` suggests `.earsie/sources`) or outside it. When the key is missing: `~/.earsie/<name>/sources`. |
 | `[product]` `name`, `subjects` | The product, and subject phrases any requirement may use. |
-| `[[components]]` `folder`, `prefix`, `subjects`, `repos` | A folder under `requirements/`, its ID prefix, the subjects allowed before `shall`, and the code repos it lives in (recorded only). |
-| `[policies.<name>]` `ears`, `gherkin` | `"required"`, `"optional"` or `"none"`. `default` and `none` are built in. |
+| `[[components]]` `folder`, `prefix`, `subjects`, `repos` | A folder under `requirements/`, its ID prefix, the subjects its requirements may use before `shall` (besides the product's), and the code repos it lives in (recorded only). |
+| `[policies.<name>]` `ears`, `gherkin` | `"required"`, `"optional"` or `"none"`. `default` and `none` are built in. `gherkin = "required"` with `ears = "none"` is refused: there would be nothing to cover. |
 | `[[policy_rules]]` `match`, `policy` | The first rule whose `match` fits a ticket picks its policy. |
 | `default_policy` | The policy when no rule matches (`default`). |
 | `[tickets."<KEY>"]` `policy` | One ticket's policy, set by hand. |
-| `[rules]` | `<rule> = "off"`, `"warning"` or `"error"`, for the quality rules below. |
+| `[rules]` | `<rule> = "off"`, `"warning"` or `"error"`, for the rules below that are not EARS syntax or file format. An unknown name is refused, with the closest one suggested. |
 | `[vague_terms]` `extra`, `ignore` | Words added to, or removed from, the `vague-term` list. |
 | `[providers.linear]` `teams` | Linear team keys; with one, `ticket create` needs no `--team`. |
 | `[providers.github]` `repos` | `{ repo = "owner/name", key = "BGH" }` for each repo whose issues are used. |
@@ -332,8 +386,8 @@ publish:
 
 ```console
 $ earsie check ENG-123 --json     # requirements, scenarios and policy: valid
-$ earsie publish ENG-123 --json   # the diff, "written": false; Claude Code shows it to you
-$ earsie publish ENG-123 --yes --json
+$ earsie publish ENG-123 --json   # the diff and "plan"; Claude Code shows them to you
+$ earsie publish ENG-123 --yes --plan 3f9a1c2b7e0d --json
 {"success": true, "written": true, "warnings": [], ...}
 ```
 
@@ -359,9 +413,31 @@ stderr.
 | Exit | `error.code` | Meaning |
 |---|---|---|
 | 0 | | Done. |
-| 1 | `refused`, `conflict`, or none (findings) | Errors found, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing. |
+| 1 | `refused`, `conflict`, or none (findings) | Errors found, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing, a publish plan that no longer matches, another command holding the repo too long. |
 | 2 | `usage`, `not_found`, `config`, `data` | A wrong request, something that does not exist, a mistake in `earsie.toml`, or a stored file that cannot be read. |
-| 3 | `tracker` | Linear or GitHub refused or could not be reached, or a credential is missing. |
+| 3 | `auth`, `tracker` | A credential is missing or refused (`auth`); Linear or GitHub refused or could not be reached (`tracker`). |
+| 4 | `internal` | A bug in earsie. With `--json` it is still one JSON object; please report the message. |
+
+`earsie --version` prints the version.
+
+### In CI
+
+`earsie check` exits 1 on any error and 0 otherwise, so it can be a required
+check on the requirements repo. Keep snapshots in the repo (`.earsie/sources`)
+so CI sees the same tickets you do; it needs no tracker credentials.
+
+```yaml
+# .github/workflows/requirements.yml
+on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv tool install git+<earsie repo URL>
+      - run: earsie check
+```
 
 ## Command reference
 
@@ -376,6 +452,7 @@ stderr.
 | `edit ID --text` | Replace a requirement's sentence | repo |
 | `scenario add --text \| --input` | Add scenarios as drafts beside their requirements | repo |
 | `scenario edit FILE NAME` | Replace one scenario | repo |
+| `scenario remove FILE NAME` | Remove one scenario | repo |
 | `list [--by]` | List requirements, grouped | |
 | `trace ID [--reviewed]` | A requirement's ticket, scenarios and drift | repo, with `--reviewed` |
 | `approve ID... \| FILE.feature` | Approve requirements or scenarios | repo |
@@ -389,10 +466,10 @@ stderr.
 | `ticket list` | Stored tickets with their policy | |
 | `ticket create PROVIDER` | Create a ticket | tracker, with `--yes` |
 | `ticket link TICKET --parent` | Make a ticket a sub-ticket | tracker, with `--yes` |
-| `ticket edit TICKET` | Edit a local ticket | repo |
+| `ticket edit TICKET` | Edit a local ticket: title, description, labels, `--state` | repo |
 | `projects PROVIDER` | Teams and projects, or repositories, the credentials see | |
 | `export TICKET` | The sections `publish` would write | |
-| `publish TICKET` | Write them into the ticket's description | tracker, with `--yes` |
+| `publish TICKET` | Write them into the ticket's description | tracker, with `--yes --plan` |
 
 ## What is checked
 
@@ -404,9 +481,11 @@ the <subject> shall <response>.
 ```
 
 Every clause is optional. Clauses must be separated by commas and appear in
-that order, `If` needs `then`, the modal verb must be `shall`, and the subject
-must be a phrase declared in `earsie.toml`. `During` is accepted in place of
-`While`, as in the EARS paper.
+that order, `If` needs `then`, and the modal verb must be `shall`. There is
+exactly one subject (the system name): a phrase declared in `earsie.toml` for
+the requirement's component, or for the product. "The platform or the API
+shall" is an error, and so is another component's subject. `During` is
+accepted in place of `While`, as in the EARS paper.
 
 Quality rules (warnings by default; set each to `off`, `warning` or `error`
 under `[rules]` in `earsie.toml`):
@@ -423,11 +502,40 @@ under `[rules]` in `earsie.toml`):
 | `passive-voice` | passive response with no actor |
 | `misplaced-clause` | a condition after `shall`, or two clauses with no comma between them |
 | `source-changed` | the requirement's ticket changed after it was written |
+| `snapshot-missing` | the requirement's ticket has no stored snapshot here, so a change cannot be detected |
+| `approval-unrecorded` | approved, but the approved text is not recorded (see above) |
+| `duplicate-requirement` | the same sentence as a live requirement with a lower ID |
 | `policy-ears-missing`, `policy-gherkin-missing` | a ticket's policy is not met |
 | `gherkin-multiple-cycles`, `gherkin-untraced`, `gherkin-deprecated-requirement` | a scenario with a second When/Then, no requirement tag, or a deprecated requirement |
 
 `joined-response` (action detection), `passive-voice` and `misplaced-clause`
 are word-pattern heuristics and are reported as low confidence.
+
+### Where EARS reaches its limits
+
+EARS is not suited to every requirement. A sentence with more than three
+conditions gets unwieldy; some requirements are better as a formula, a
+decision table or a state-transition diagram; and non-functional
+requirements that are not conditional behaviour, such as architectural
+constraints, fit it poorly (see
+[EARS on Wikipedia](https://en.wikipedia.org/wiki/Easy_Approach_to_Requirements_Syntax#Limitations)).
+These rules point such requirements out. They are warnings, all but
+`multiple-sentences` low confidence, and can be turned off like the others:
+
+| Rule | Flags | Suggests |
+|---|---|---|
+| `multiple-sentences` | more than one sentence in a requirement | one sentence each |
+| `multiple-triggers` | a `When` clause joining triggers with "or" | one requirement per trigger |
+| `too-many-conditions` | more than three conditions across the clauses | splitting it, or a decision table in the notes |
+| `formula` | "=", "×", "calculated as", "the sum of" | the formula in the notes, referred to by the requirement |
+| `constraint` | an unconditional "be written in", "run on", "comply with" | recording it as a constraint, unless it can be checked |
+| `decision-table` | three or more requirements in a file with the same subject and trigger, differing by conditions | a decision table in the notes |
+| `state-machine` | three or more requirements in a file that move the system to another state or mode | a state-transition diagram or table in the notes |
+
+`misplaced-clause` also flags "unless" after `shall`: EARS has no Unless
+clause, so state the condition with If ... then or While. The notes under a
+requirement are free text, so a table or diagram goes there; the requirement
+keeps the testable sentence.
 
 ## Troubleshooting
 
@@ -438,8 +546,14 @@ are word-pattern heuristics and are reported as low confidence.
 | Exit 3, `LINEAR_API_KEY is not set` | Export the key in the shell that runs earsie (or Claude Code). |
 | Exit 3 on GitHub | Set `GITHUB_TOKEN` or `GH_TOKEN`, or run `gh auth login`; `earsie doctor --online` checks it. |
 | `repo 'x/y' has no key in earsie.toml` | Add it under `[providers.github] repos` with a short key. |
+| `approval-changed` | The text changed after it was approved. Read the change; if it is right, `earsie approve` it again, otherwise restore the approved text. |
+| `approval-unrecorded`, or `publish` says "approved by an earlier earsie" | Run `earsie approve <ID>` or `earsie approve <file.feature>` once, after reading it, to record the approval. |
+| `snapshot-missing` | Run `earsie fetch <ticket>`; or keep snapshots in the repo (`sources_dir = ".earsie/sources"`) so every clone has them. |
 | `SOURCE CHANGED, review needed` | The ticket changed after the requirement was written. Read `earsie trace <ID>`, edit if needed, then `earsie trace <ID> --reviewed`. |
 | `publish` says `blocked:` | Each line names the reason: drafts to approve, a changed ticket to review, or an unmet policy. |
+| `--yes needs --plan` | Run `earsie publish <ticket>` first and pass the plan it prints. |
+| `the change to ... is not the one reviewed` | Something changed since the preview. Run the preview again, read the new diff, and use its plan. |
+| `another earsie command has been changing ...` | Commands that change the repo run one at a time; one ran for over two minutes. Wait for it, or check for a stuck process. |
 | Claude Code ignores the skill, or uses an old one | `earsie doctor` shows which copy it uses; `earsie install` updates yours. |
 | `Left ... as it is` from `install` | You edited the skill file; `--force` replaces it. |
 

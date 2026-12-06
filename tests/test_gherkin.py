@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -130,11 +131,12 @@ def test_check_traces_tags_and_reports_scenarios(repo):
     assert r.exit_code == 1
     data = json.loads(r.output)
     found = {s["name"]: [f["rule"] for f in s["findings"]] for s in data["scenarios"]}
+    unrecorded = "approval-unrecorded"  # written by hand with no @draft and no record
     assert found == {
-        "ok": [],
-        "unknown": ["gherkin-unknown-requirement"],
-        "untraced": ["gherkin-untraced"],
-        "no then": ["gherkin-no-then", "gherkin-deprecated-requirement"],
+        "ok": [unrecorded],
+        "unknown": ["gherkin-unknown-requirement", unrecorded],
+        "untraced": ["gherkin-untraced", unrecorded],
+        "no then": ["gherkin-no-then", "gherkin-deprecated-requirement", unrecorded],
     }
     text = run("check").output
     assert "requirements/billing-app/refunds.feature:7  Scenario: unknown" in text
@@ -145,7 +147,7 @@ def test_check_traces_tags_and_reports_scenarios(repo):
 
 
 def test_gherkin_warning_severity_is_configurable(repo):
-    feature(repo, "Feature: F\n  Scenario: untraced\n    Given a\n    Then b\n")
+    feature(repo, "Feature: F\n  @draft\n  Scenario: untraced\n    Given a\n    Then b\n")
     toml = (repo / "earsie.toml").read_text()
     (repo / "earsie.toml").write_text(
         toml.replace("[rules]\n", '[rules]\ngherkin-untraced = "off"\n')
@@ -169,7 +171,7 @@ def test_approve_scenarios_and_coverage(repo):
     r = run("approve", str(path), "--scenario", "manager", "--scenario", "nope")
     assert r.exit_code == 1
     assert "'manager' draft -> approved" in r.output and "no scenario named 'nope'" in r.output
-    assert "  @ENG-12.1\n  Scenario: manager" in path.read_text()
+    assert re.search(r"  @ENG-12\.1 @approved-[0-9a-f]{7}\n  Scenario: manager", path.read_text())
 
     status = json.loads(run("status", "ENG-12", "--json").output)["tickets"][0]
     assert status["covered"] == ["ENG-12.1"] and status["uncovered"] == ["ENG-12.2"]
@@ -178,7 +180,10 @@ def test_approve_scenarios_and_coverage(repo):
     assert r.exit_code == 1 and "'broken' not approved, it has errors" in r.output
     assert "'log' draft -> approved" in r.output
     text = path.read_text()
-    assert "  @ENG-12.2\n  Scenario: log" in text and "@draft @ENG-99.9" in text
+    assert (
+        re.search(r"  @ENG-12\.2 @approved-[0-9a-f]{7}\n  Scenario: log", text)
+        and "@draft @ENG-99.9" in text
+    )
     assert json.loads(run("status", "ENG-12", "--json").output)["tickets"][0]["complete"]
 
     out = run("trace", "ENG-12.1").output

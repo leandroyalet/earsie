@@ -1,11 +1,12 @@
 """Regression tests for the code review of 0.2.0: one test per finding."""
 
 import json
+import re
 
 import pytest
 
 from earsie.core import sections
-from tests.conftest import run
+from tests.conftest import publish_yes, run
 from tests.fake_github import FakeGitHub
 from tests.fake_linear import FakeLinear
 from tests.test_tickets import append_config
@@ -47,14 +48,14 @@ def test_publish_blocks_then_keeps_text_someone_added_under_the_section(repo, mo
     linear.add("ENG-12", "Refund approval", "Refunds over 500 EUR need a manager.\n")
     run("fetch", "ENG-12")
     approved()
-    assert run("publish", "ENG-12", "--yes").exit_code == 0
+    assert publish_yes("ENG-12").exit_code == 0
     issue = linear.issues["ENG-12"]
     issue["description"] += "\nAlso: refunds need an audit log.\n"
-    r = run("publish", "ENG-12", "--yes")
+    r = publish_yes("ENG-12")
     assert r.exit_code == 1 and "changed after" in r.output  # it needs review first
     assert "audit log" in issue["description"]
     run("trace", "ENG-12.1", "--reviewed")
-    assert run("publish", "ENG-12", "--yes").exit_code in (0, 1)
+    assert publish_yes("ENG-12").exit_code in (0, 1)
     assert "audit log" in issue["description"]
 
 
@@ -100,7 +101,7 @@ def test_a_rejected_github_write_is_an_error(github, monkeypatch, status):
         return rest(method, path, body)
 
     monkeypatch.setattr(github, "rest", refuse)
-    r = run("publish", "BGH-1", "--yes")
+    r = publish_yes("BGH-1")
     assert r.exit_code == 3 and f"HTTP {status}" in r.output
     assert "Updated" not in r.output
 
@@ -142,7 +143,7 @@ def test_a_failed_read_back_says_the_write_happened(github, monkeypatch):
         return graphql(query, v)
 
     monkeypatch.setattr(github, "graphql", flaky)
-    r = run("publish", "BGH-1", "--yes")
+    r = publish_yes("BGH-1")
     assert r.exit_code == 3 and "was updated, but reading it back failed" in r.output
 
 
@@ -186,7 +187,7 @@ def test_a_hand_edited_local_ticket_blocks_publish(repo):
     data = json.loads(path.read_text())
     data["description"] = "Only refunds under 100 EUR."
     path.write_text(json.dumps(data))
-    r = run("publish", "LOC-1", "--yes")
+    r = publish_yes("LOC-1")
     assert r.exit_code == 1 and "changed after" in r.output
     assert json.loads(path.read_text())["description"] == "Only refunds under 100 EUR."
 
@@ -267,7 +268,7 @@ def test_unicode_line_separators_do_not_move_the_status_line(repo):
     path = write(repo, f"# Login\n\nIntro with separators.\n\n{ENTRY}\nImportant note.\n")
     assert run("approve", "PLAT-001").exit_code == 0
     text = path.read_text()
-    assert "sign-in time.\n\n- status: approved\n\nImportant note." in text
+    assert "sign-in time.\n\n- status: approved @ 59fc559\n\nImportant note." in text
 
 
 def test_status_on_an_entry_with_no_sentence_goes_under_its_heading(repo):
@@ -299,7 +300,7 @@ def test_crlf_files_stay_crlf(repo):
     )
     assert run("approve", "PLAT-001").exit_code == 0
     raw = path.read_bytes()
-    assert b"- status: approved\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    assert b"- status: approved @ 59fc559\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
 
 
 def test_move_only_tidies_blank_lines_where_the_entry_was(repo):
@@ -351,7 +352,10 @@ def test_approving_a_file_touches_only_tag_lines(repo):
     assert r.exit_code == 0, r.output
     text = path.read_text()
     assert text.startswith("Feature: Login\n")
-    assert "  @PLAT-001   @wip # remove   @draft  when reviewed\n" in text
+    # spacing kept; @draft gone and the approval recorded before the comment
+    assert re.search(
+        r"^  @PLAT-001   @wip @approved-[0-9a-f]{7} # remove   @draft  when reviewed$", text, re.M
+    )
     assert "Given a scenario tagged    @draft   in the editor" in text
     assert "tags:   @draft   @wip" in text
 
@@ -362,7 +366,8 @@ def test_approving_keeps_crlf_and_a_bom(repo):
     assert run("check", str(path)).exit_code == 0
     assert run("approve", str(path)).exit_code == 0
     raw = path.read_bytes()
-    assert raw.startswith("﻿".encode()) and b"@PLAT-001\r\n" in raw
+    assert raw.startswith("﻿".encode())
+    assert re.search(rb"  @PLAT-001 @approved-[0-9a-f]{7}\r\n  Scenario: A\r\n", raw)
 
 
 def test_outline_placeholders_in_tables_and_doc_strings_and_each_examples(repo):

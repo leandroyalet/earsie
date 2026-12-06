@@ -1,6 +1,7 @@
 """earsie scenario add / edit: scenarios given as Gherkin, checked, written as drafts."""
 
 import json
+import re
 
 import pytest
 
@@ -170,7 +171,10 @@ def test_editing_an_approved_scenario_makes_it_a_draft_again(refunds):
     out = data(edit("A large refund waits", LARGE.replace("800", "900"), "--json"))
     assert (out["status_before"], out["written"]) == ("approved", True)
     text = refunds.read_text()
-    assert text.count("@draft") == 1 and "  @BILL-001 # under the limit\n" in text
+    assert text.count("@draft") == 1
+    assert re.search(
+        r"^  @BILL-001 @approved-[0-9a-f]{7} # under the limit$", text, re.M
+    )  # still approved
 
 
 def test_edit_stops_before_a_rule_and_keeps_its_indentation(refunds):
@@ -202,3 +206,45 @@ def test_edit_refusals(refunds, repo):
     (repo / "elsewhere.feature").write_text("Feature: X\n")
     r = edit("X", LARGE, "--json", path="elsewhere.feature")
     assert (r.exit_code, data(r)["error"]["code"]) == (2, "not_found")
+
+
+# ---------------------------------------------------------------- remove
+
+
+def remove(name, *extra, path="requirements/billing-app/refunds.feature"):
+    return run("scenario", "remove", path, name, *extra)
+
+
+def test_remove_takes_out_one_scenario_and_keeps_the_rest(refunds):
+    assert add(LARGE + "\n" + SMALL).exit_code == 0
+    before = refunds.read_text()
+    r = remove("A large refund waits", "--json")
+    out = data(r)
+    assert r.exit_code == 0, r.stdout
+    assert (out["removed"], out["name"], out["status_before"]) == (
+        True, "A large refund waits", "draft",
+    )  # fmt: skip
+    text = refunds.read_text()
+    assert "A large refund waits" not in text and "A small refund is paid" in text
+    assert text.startswith("Feature: Refunds\n\n  @BILL-001 @draft # under the limit\n")
+    assert "\n\n\n" not in text
+    start, end = before.index("  @BILL-001 @draft\n"), before.index("  @BILL-001 @draft # under")
+    assert text == before[:start] + before[end:]
+    assert run("check").exit_code == 0
+
+
+def test_remove_refusals(refunds):
+    assert add(LARGE + "\n" + LARGE.replace("waits", "is held")).exit_code == 0
+    r = remove("Nope", "--json")
+    assert (r.exit_code, data(r)["error"]["code"]) == (2, "not_found")
+    text = refunds.read_text()
+    refunds.write_text(text.replace("is held", "waits"))  # two scenarios with one name
+    r = remove("A large refund waits", "--json")
+    assert (r.exit_code, data(r)["error"]["code"]) == (1, "refused")
+    assert "several scenarios named" in data(r)["error"]["message"]
+    assert refunds.read_text() == text.replace("is held", "waits")
+
+
+def test_the_summary_counts_one_scenario_in_the_singular(refunds):
+    assert add(LARGE).exit_code == 0
+    assert "1 requirement, 1 scenario checked: 0 errors" in run("check").stdout

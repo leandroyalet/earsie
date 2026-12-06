@@ -5,7 +5,8 @@ Accepted shape, with every clause optional and clauses separated by commas:
     Where <feature>, while <state>, when <trigger>, if <condition>, then
     the <subject> shall <response>.
 
-"During" is accepted in place of "While".
+"During" is accepted in place of "While". As the EARS ruleset says, there is
+exactly one system name: "the platform or the API shall" is an error.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ _CLAUSE_START = re.compile(r"(?:^|,\s*)(where|while|during|when|if)\b", re.I)
 # The paper allows "During" in place of "While" where it reads better.
 ALIASES = {"during": "while"}
 _THEN = re.compile(r",?\s*\bthen$", re.I)
+_JOINED_SUBJECT = re.compile(r"\b(and|or)\s*$", re.I)
 
 
 @dataclass
@@ -102,6 +104,13 @@ def parse(text: str, subjects: Sequence[str]) -> Parsed:
         p.subject = found
         p._error("ears-subject", f"Unknown subject '{found}'. Did you mean '{suggestion}'?")
 
+    if m := _JOINED_SUBJECT.search(preamble):
+        p._error(
+            "ears-subject",
+            f"'{m.group(1)}' before '{p.subject}' names more than one system; EARS has exactly "
+            "one system name per requirement, so write one requirement per system.",
+        )
+        return p
     _parse_clauses(p, preamble.strip())
     return p
 

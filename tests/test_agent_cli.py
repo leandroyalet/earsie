@@ -9,7 +9,7 @@ import pytest
 
 from earsie.cli import EXIT_CODES, app
 from earsie.services import install
-from tests.conftest import run
+from tests.conftest import publish_yes, run
 from tests.fake_github import FakeGitHub
 from tests.fake_linear import FakeLinear
 from tests.test_tickets import append_config
@@ -323,7 +323,7 @@ def test_fetch_and_publish_on_github_with_json(github, repo):
     out = data(run("fetch", "acme/billing#7", "--json"))
     assert out["tickets"] == [
         {"id": "BGH-7", "provider": "github", "title": "Refund approval", "outcome": "new",
-         "source_changed": [], "diff": None}
+         "source_changed": [], "diff": None, "policy_changed": None}
     ]  # fmt: skip
     run("new", "-c", "billing-app", "-f", "refunds", "--source", "BGH-7", "--text", SENTENCE)
 
@@ -337,7 +337,7 @@ def test_fetch_and_publish_on_github_with_json(github, repo):
     assert out["success"] is True and out["written"] is False and "+1. If a refund" in out["diff"]
     assert github.writes() == []
 
-    out = data(run("publish", "BGH-7", "--yes", "--json"))
+    out = data(publish_yes("BGH-7", "--json"))
     assert out["written"] is True
     assert [w[0] for w in github.writes()] == ["PATCH"]
 
@@ -360,9 +360,9 @@ def test_a_tracker_failure_is_code_tracker_and_exit_3(github):
     assert (r.exit_code, data(r)["error"]["code"]) == (3, "tracker")
 
 
-def test_linear_without_a_key_is_a_tracker_error(repo):
+def test_linear_without_a_key_is_an_auth_error(repo):
     r = run("fetch", "ENG-1", "--json")
-    assert (r.exit_code, data(r)["error"]["code"]) == (3, "tracker")
+    assert (r.exit_code, data(r)["error"]["code"]) == (3, "auth")
     assert "LINEAR_API_KEY" in data(r)["error"]["message"]
 
 
@@ -396,12 +396,13 @@ def test_every_command_the_skill_names_exists():
             assert sub in cmd.commands, f"{command} {sub}"
 
 
-def test_the_skill_of_earsie_0_2_1_counts_as_outdated(tmp_path):
+@pytest.mark.parametrize("commit", ["41ce712", "9d85bac"])  # 0.2.1, 0.3.0
+def test_the_skill_of_earlier_releases_counts_as_outdated(tmp_path, commit):
     import subprocess
 
     root = Path(__file__).resolve().parent.parent
     old = subprocess.run(
-        ["git", "show", "41ce712:src/earsie/skill/SKILL.md"],
+        ["git", "show", f"{commit}:src/earsie/skill/SKILL.md"],
         cwd=root, capture_output=True, check=False,
     )  # fmt: skip
     if old.returncode != 0:

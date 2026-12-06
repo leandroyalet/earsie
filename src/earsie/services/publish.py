@@ -2,13 +2,18 @@
 
 Only the managed sections are written; everything else in the description is
 kept as it is in the tracker. The steps: fetch the ticket, stop if anything
-needs review, show the change, and write only when asked, after checking
-that nobody changed the ticket in the meantime.
+needs review, show the change with its digest, and write only when asked with
+that digest, so what is written is exactly what was reviewed. Right before
+writing, the ticket is read again in case somebody changed it meanwhile.
+
+When nothing is approved any more but the ticket still shows published
+sections, the plan removes them.
 """
 
 from __future__ import annotations
 
 import difflib
+import hashlib
 from dataclasses import dataclass, field
 
 from .. import providers
@@ -34,6 +39,16 @@ class Plan:
     blocked: list[str] = field(default_factory=list)
     requirements: list[str] = field(default_factory=list)
     scenarios: bool = False
+    removal: bool = False  # nothing approved: the published sections go
+
+    @property
+    def digest(self) -> str:
+        """Names this exact change: the ticket as read, and the description to write."""
+        h = hashlib.sha256()
+        ticket = self.ticket
+        for part in (self.key, ticket.updated_at or "", ticket.description, self.description):
+            h.update(part.encode("utf-8") + b"\0")
+        return h.hexdigest()[:12]
 
 
 def _normal(text: str) -> str:
@@ -50,8 +65,26 @@ def plan(cfg: Config, ref: str, allow_incomplete: bool = False) -> Plan:
     ticket_service.store_all(cfg, [fresh])  # flags requirements whose source changed
 
     ex = reqs.export(cfg, key)
+    # Only when nothing is waiting for approval: a draft or a changed requirement
+    # is more likely to be approved next than to be withdrawn.
+    removal = (
+        not ex.approved
+        and not ex.drafts
+        and not ex.changed
+        and bool(sections.managed_text(fresh.description).strip())
+    )
     blocked = []
-    if not ex.approved:
+    for item in ex.changed:
+        blocked.append(
+            f"{item} changed after it was approved; have it reviewed and approved again "
+            f"('earsie approve {reqs.approve_target(item)}')"
+        )
+    for item in ex.unrecorded:
+        blocked.append(
+            f"{item} was approved by an earlier earsie, which did not record the approved "
+            f"text; have it reviewed and run 'earsie approve {reqs.approve_target(item)}'"
+        )
+    if not ex.approved and not ex.changed and not removal:
         drafts = f" ({ex.drafts} still draft)" if ex.drafts else ""
         blocked.append(f"no approved requirements are derived from {key}{drafts}")
     if ex.stale:
@@ -60,17 +93,27 @@ def plan(cfg: Config, ref: str, allow_incomplete: bool = False) -> Plan:
             f"'earsie trace {key}' and mark them reviewed first"
         )
     cover = ticket_service.coverage(cfg, fresh)
-    if not cover.complete and not allow_incomplete:
+    if not cover.complete and not allow_incomplete and not removal:
         reasons = "; ".join(f.message for f in cover.findings)
         blocked.append(f"{reasons} (use --allow-incomplete to publish anyway)")
 
-    new = sections.with_sections(fresh.description, ex.sections) if ex.approved else ""
+    writes = ex.approved or removal
+    current = fresh.description.replace("\r\n", "\n")
+    new = sections.with_sections(fresh.description, ex.sections) if writes else current
     if name == "github" and len(new) > GITHUB_BODY_LIMIT:
         blocked.append(f"the description would exceed GitHub's {GITHUB_BODY_LIMIT} characters")
-    current = fresh.description.replace("\r\n", "\n")
-    diff = "\n".join(
-        difflib.unified_diff(
-            current.splitlines(), new.splitlines(), f"{key} now", f"{key} published", lineterm=""
+    # A blocked plan writes nothing, so it shows no change.
+    diff = (
+        ""
+        if blocked
+        else "\n".join(
+            difflib.unified_diff(
+                current.splitlines(),
+                new.splitlines(),
+                f"{key} now",
+                f"{key} published",
+                lineterm="",
+            )
         )
     )
     return Plan(
@@ -79,10 +122,11 @@ def plan(cfg: Config, ref: str, allow_incomplete: bool = False) -> Plan:
         fresh,
         new,
         diff,
-        unchanged=bool(ex.approved) and _normal(new) == _normal(current),
+        unchanged=bool(writes) and _normal(new) == _normal(current),
         blocked=blocked,
         requirements=[e.id for e in ex.approved],
         scenarios=len(ex.sections) > 1,
+        removal=removal,
     )
 
 

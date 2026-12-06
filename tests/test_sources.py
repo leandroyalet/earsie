@@ -173,9 +173,9 @@ def test_approve_and_deprecate(repo):
     assert "PLAT-999: not found" in r.output
 
     text = f.read_text()
-    assert "hash each password.\n\n- status: approved\n\nA note.\n" in text
+    assert "hash each password.\n\n- status: approved @ 141dfec\n\nA note.\n" in text
     assert "should work.\n\n- status: draft\n" in text
-    assert text.endswith("log each sign-in.\n\n- status: approved\n")
+    assert text.endswith("log each sign-in.\n\n- status: approved @ 987d7ea\n")
 
     assert "PLAT-002: draft -> deprecated" in run("deprecate", "PLAT-002").output
     data = json.loads(run("check", "--json").output)

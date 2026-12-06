@@ -19,6 +19,7 @@ from pathlib import Path
 from ..core.model import ERROR, REQUIREMENT_ID_RE, Finding
 from ..core.sections import fenced_blocks
 from .config import Config
+from .files import write_atomic, write_text_atomic
 
 STATUSES = ("draft", "approved", "deprecated")
 ID_RE = REQUIREMENT_ID_RE
@@ -26,6 +27,7 @@ SOURCE_RE = re.compile(r"^([A-Z][A-Z0-9]*-\d+)\s*@\s*([0-9a-f]{7,64})$")
 FEATURE_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _META = re.compile(r"^-\s+(status|source):\s*(.*?)\s*$")
+_APPROVED = re.compile(r"^approved\s*@\s*([0-9a-f]{7,64})$")
 _COUNTERS = Path(".earsie") / "ids.json"
 
 
@@ -45,7 +47,7 @@ def read_lines(path: Path) -> tuple[list[str], str]:
 
 
 def write_lines(path: Path, lines: list[str], newline: str = "\n") -> None:
-    path.write_bytes(newline.join(lines).encode("utf-8"))
+    write_atomic(path, newline.join(lines).encode("utf-8"))
 
 
 @dataclass
@@ -58,6 +60,7 @@ class Entry:
     meta_lines: dict[str, int] = field(default_factory=dict)
     text_end: int = 0
     end: int = 0  # last line of the entry, including its notes
+    approved_hash: str | None = None  # from "- status: approved @ <hash>"
 
     @property
     def source(self) -> tuple[str, str] | None:
@@ -133,8 +136,11 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
                 continue
         if stage == "meta":
             if meta:
-                current.meta[meta.group(1)] = meta.group(2)
-                current.meta_lines[meta.group(1)] = lineno
+                key, value = meta.groups()
+                if key == "status" and (approved := _APPROVED.match(value)):
+                    value, current.approved_hash = "approved", approved.group(1)
+                current.meta[key] = value
+                current.meta_lines[key] = lineno
             elif stripped:
                 stage = "notes"
     if current is not None:
@@ -144,9 +150,10 @@ def parse_file(path: Path) -> tuple[list[Entry], list[FileProblem]]:
 
 
 def requirement_files(cfg: Config) -> list[Path]:
+    """Every .md file under requirements/, except READMEs, which describe the repo."""
     if not cfg.requirements_dir.is_dir():
         return []
-    return sorted(cfg.requirements_dir.rglob("*.md"))
+    return sorted(p for p in cfg.requirements_dir.rglob("*.md") if p.name.lower() != "readme.md")
 
 
 def load_all(cfg: Config) -> tuple[list[Entry], list[FileProblem]]:
@@ -191,8 +198,7 @@ def allocate(cfg: Config, counter: str, in_use: list[int]) -> int:
             raise StoreError(f"{counters_path} must map names to numbers; fix it by hand")
     number = max([counters.get(counter, 0), *in_use]) + 1
     counters[counter] = number
-    counters_path.parent.mkdir(exist_ok=True)
-    counters_path.write_text(json.dumps(counters, indent=2, sort_keys=True) + "\n")
+    write_text_atomic(counters_path, json.dumps(counters, indent=2, sort_keys=True) + "\n")
     return number
 
 

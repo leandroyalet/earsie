@@ -41,6 +41,49 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
       given and tagged @draft beside its requirements; edit replaces one
       scenario and keeps the file [test_scenario_commands]
 
+## Safety and EARS limits (review of 2026-12-05)
+
+- [x] One lock per repo around every command that changes it, and every file
+      written whole (temporary file, then replace): parallel `new` calls get
+      distinct IDs and all are written [test_safety_and_limits]
+- [x] Publish: a fence longer than any backtick run in the scenarios;
+      `--yes` needs the preview's `--plan` digest; a plan removes the
+      sections when nothing is approved any more [test_safety_and_limits]
+- [x] EARS limits as rules: one system name (error), the component's own
+      subjects (error), `multiple-sentences`, `multiple-triggers`,
+      `too-many-conditions`, `formula`, `constraint`, `decision-table`,
+      `state-machine`, "unless" in `misplaced-clause` [test_safety_and_limits]
+- [x] Approval bound to the text: `- status: approved @ <hash>` and
+      `@approved-<hash>` on scenarios; `approval-changed` (error) and
+      `approval-unrecorded` (warning); publish refuses both; a changed
+      approval does not meet a policy [test_approval_binding, test_config_rules]
+- [x] Snapshots: `.earsie/sources` by default for new repos, `snapshot-missing`
+      warning, an unchanged fetch rewrites nothing [test_snapshots]
+- [x] Errors: `auth` and `internal` codes, `--version`, every stored ticket
+      field type-checked, unreadable files are `data` [test_errors]
+- [x] Ticket keys in any case everywhere; `new --source` never reads a path
+      [test_keys]; previews of tracker writes refuse offline what the write
+      would [test_ticket_previews]; `ticket edit --state` [test_tickets]
+- [x] `earsie.toml`: unknown rule names and a policy that cannot be met are
+      refused [test_config_rules]
+- [x] `move` takes along the scenarios that test only the moved requirements
+      [test_move_scenarios]
+- [x] Independent review of the above, all reproduced and fixed
+      [test_review_round2]: Backgrounds in the scenario approval hash; publish
+      refuses a changed scenario instead of dropping it; `move` leaves
+      scenarios that inherit Feature tags, and checks the target; ticket-key
+      tags outside the hash; `scenario add` drafts a scenario tagged only on
+      its Examples; IDs in any case in trace/approve/deprecate/edit/move; a
+      blocked plan shows no diff; the lock in the git folder, not the temp
+      directory; a Rule's Background published with its own scenarios only
+- [x] Second review pass, all fixed [test_review_round2]: `readme` refused as
+      a feature name; `move` checks the target's Feature-line tags; published
+      scenarios keep their `Rule:` lines, and the Rule is part of the
+      approval; `export` names the file to approve for a changed scenario
+- [x] Also: `duplicate-requirement`, READMEs under requirements/ skipped,
+      `scenario remove`, `policy changed` on fetch, Typer below 1.0
+      [test_repo_checks, test_scenario_commands, test_policies]
+
 ## Not yet verified against the real services
 
 The fakes encode what the adapters send and expect. Each item needs one real run.
@@ -73,6 +116,22 @@ The fakes encode what the adapters send and expect. Each item needs one real run
   `trace --reviewed`.
 - No comma is required between the last clause and the subject
   ("When a user signs in the platform shall ...").
+- The lock is advisory, one per working tree (in its git folder, or
+  `.earsie/` outside git): it orders earsie commands on one machine, not edits
+  by hand, a `git pull`, or two clones of the same repo.
+- An approval hash covers the sentence (requirements) or the requirement tags,
+  name, steps and Backgrounds (scenarios). Data a step refers to outside the
+  file (fixtures, step definitions) is not part of it.
+- The published "Requirements (EARS)" list is numbered 1..n over the approved
+  requirements, not by their IDs (an ID would make the tracker link the ticket
+  to itself); after a deprecation the numbers shift.
+- Tracker queries read at most 250 sub-issues (Linear) or 100 sub-issues and
+  100 labels (GitHub) per ticket, without paging; `fetch --children` skips
+  children in GitHub repos with no key. Paging needs a real-service run to
+  verify (see above).
+- The EARS limit rules are word patterns: `formula` misses formulas in words
+  ("twice the amount"), `constraint` knows a fixed list of phrasings, and
+  `decision-table` groups only requirements in one file with the same When.
 
 ## Future
 

@@ -31,3 +31,11 @@ def repo(tmp_path, monkeypatch):
 
 def run(*args, **kw):
     return runner.invoke(app, list(args), **kw)
+
+
+def publish_yes(key, *extra):
+    """Publish as a person does: preview, then write with the preview's digest."""
+    import json
+
+    preview = json.loads(run("publish", key, "--json", *extra).stdout)
+    return run("publish", key, "--yes", "--plan", preview.get("plan") or "none", *extra)

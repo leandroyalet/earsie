@@ -1,4 +1,11 @@
-"""Single-requirement quality rules. All are warnings by default."""
+"""Single-requirement quality rules. All are warnings by default.
+
+Besides the usual quality checks, some rules come from the known limits of
+EARS: one sentence per requirement, one trigger, no more than three
+conditions, and no formulas or architectural constraints, which EARS states
+poorly. Those requirements are better as a formula, a decision table, a
+state diagram or a recorded constraint (see also services/check.py).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +13,9 @@ import re
 from collections.abc import Iterable
 
 from .ears import UBIQUITOUS, Parsed
+from .gherkin import GHERKIN_WARNINGS
 from .model import WARNING, Finding
+from .policy import POLICY_RULES
 
 QUALITY_RULES = (
     "vague-term",
@@ -18,7 +27,30 @@ QUALITY_RULES = (
     "pronoun",
     "passive-voice",
     "misplaced-clause",
+    "multiple-sentences",
+    "multiple-triggers",
+    "too-many-conditions",
+    "formula",
+    "constraint",
 )
+
+# Every rule whose severity earsie.toml may set under [rules]. EARS syntax and
+# file-format rules are always errors and are not listed.
+CONFIGURABLE_RULES = (
+    *QUALITY_RULES,
+    "decision-table",
+    "state-machine",
+    "duplicate-requirement",
+    "source-changed",
+    "snapshot-missing",
+    "approval-unrecorded",
+    *POLICY_RULES,
+    *(r for r in GHERKIN_WARNINGS if r != "approval-unrecorded"),
+)
+
+MAX_CONDITIONS = 3  # past three, an EARS sentence becomes unwieldy
+
+_ABBREVIATIONS = frozenset("e.g i.e etc approx vs cf incl no nr min max".split())
 
 VAGUE_TERMS = (
     "fast", "easy", "easily", "user-friendly", "simple", "efficient", "efficiently",
@@ -85,7 +117,21 @@ _NOUN_OR_VERB = frozenset(
 _OBJECT_START = re.compile(
     r"\s+(?:a|an|the|each|every|all|any|its|their|this|that|these|those|one|no|\d+)\b", re.I
 )
-_CLAUSE_WORD = re.compile(r"(?<![\w-])(when|while|during|if)(?![\w-])", re.I)
+_CLAUSE_WORD = re.compile(r"(?<![\w-])(when|while|during|if|unless)(?![\w-])", re.I)
+_SENTENCE_END = re.compile(r"(\S+?)([.!?;])\s+(?=\S)")
+_CONDITION_JOIN = re.compile(r",|\band\b|\bor\b", re.I)
+_OR = re.compile(r"\bor\b", re.I)
+_FORMULA = re.compile(
+    r"(?<![<>!=])=(?!=)|[×÷]|\s[*+]\s|\b(?:calculated|computed) as\b|\bthe sum of\b"
+    r"|\b(?:multiplied|divided) by\b|\bformula\b",
+    re.I,
+)
+_CONSTRAINT = re.compile(
+    r"^(?:be (?:written|implemented|built|developed|coded) (?:in|with)|be based on"
+    r"|depend on|run on|be (?:deployed|hosted) (?:on|in|to)|comply with|conform to"
+    r"|be (?:compliant|compatible) with)\b",
+    re.I,
+)
 
 
 def _joined(response: str) -> re.Match[str] | None:
@@ -154,7 +200,13 @@ def quality(
             "low",
         )
 
-    if m := _CLAUSE_WORD.search(response):
+    if (m := _CLAUSE_WORD.search(response)) and m.group(1).lower() == "unless":
+        warn(
+            "misplaced-clause",
+            "'unless' after 'shall' hides a condition; EARS has no Unless clause, so state it "
+            "as an If ... then or a While clause before the subject.",
+        )
+    elif m:
         warn(
             "misplaced-clause",
             f"'{m.group(1)}' after 'shall'; if it is a condition, move it before the subject "
@@ -172,4 +224,52 @@ def quality(
                 )
                 break
 
+    _limits(p, warn)
     return out
+
+
+def _sentences(text: str) -> int:
+    ends = [m for m in _SENTENCE_END.finditer(text) if m.group(1).lower() not in _ABBREVIATIONS]
+    return len(ends) + 1
+
+
+def conditions(p: Parsed) -> int:
+    """How many conditions the clauses join, counting 'and', 'or' and commas."""
+    return sum(1 + len(_CONDITION_JOIN.findall(body)) for _, body in p.clauses)
+
+
+def _limits(p: Parsed, warn) -> None:
+    """Where a requirement goes past what EARS states well."""
+    response = p.response or ""
+    if _sentences(p.text.rstrip(".")) > 1:
+        warn("multiple-sentences", "More than one sentence; a requirement is a single sentence.")
+    for keyword, body in p.clauses:
+        if keyword == "when" and _OR.search(body):
+            warn(
+                "multiple-triggers",
+                "The When clause joins triggers with 'or'; EARS has at most one trigger per "
+                "requirement, so consider one requirement per trigger.",
+                "low",
+            )
+    if (n := conditions(p)) > MAX_CONDITIONS:
+        warn(
+            "too-many-conditions",
+            f"{n} conditions in one sentence; EARS gets hard to read past {MAX_CONDITIONS}. "
+            "Split the requirement, or give the combinations as a decision table in the notes.",
+            "low",
+        )
+    if m := _FORMULA.search(p.text):
+        warn(
+            "formula",
+            f"This reads as a calculation ('{m.group(0).strip()}'); EARS states formulas "
+            "poorly. Write the formula in the notes and have the requirement refer to it.",
+            "low",
+        )
+    if p.pattern == UBIQUITOUS and (m := _CONSTRAINT.match(response)):
+        warn(
+            "constraint",
+            f"This states how the system is built ('{m.group(0)}'), not what it does; EARS "
+            "is meant for behaviour. Keep it only if it can be checked, otherwise record it "
+            "as a constraint in the notes or an architecture decision.",
+            "low",
+        )

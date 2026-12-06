@@ -11,6 +11,7 @@ A scenario is linked to requirements by tags that are requirement IDs
 
 from __future__ import annotations
 
+import hashlib
 import re
 import textwrap
 from dataclasses import dataclass, field
@@ -18,10 +19,13 @@ from dataclasses import dataclass, field
 from .model import ERROR, REQUIREMENT_ID_RE, WARNING, Finding
 
 DRAFT_TAG = "@draft"
+APPROVED_PREFIX = "@approved-"  # @approved-<hash>: what was approved, written by `approve`
+APPROVED_TAG_RE = re.compile(r"(?<!\S)@approved-([0-9a-f]{7,64})(?!\S)")
 GHERKIN_WARNINGS = (
     "gherkin-multiple-cycles",
     "gherkin-untraced",
     "gherkin-deprecated-requirement",
+    "approval-unrecorded",
 )
 
 _HEADER = re.compile(
@@ -54,6 +58,10 @@ class Scenario:
     examples_lines: list[int] = field(default_factory=list)  # line of each Examples keyword
     step_args: list[str] = field(default_factory=list)  # step tables and doc strings
     lines: list[str] = field(default_factory=list)  # source text, for publishing
+    background: str = ""  # the Feature's Background, published before it
+    rule_background: str = ""  # its Rule's Background, if any, published before it too
+    rule_lines: list[str] = field(default_factory=list, repr=False)
+    rule: str = ""  # the name of its Rule, if any
     findings: list[Finding] = field(default_factory=list)
 
     @property
@@ -64,6 +72,27 @@ class Scenario:
     @property
     def draft(self) -> bool:
         return DRAFT_TAG in self.tags
+
+    @property
+    def approved_hash(self) -> str | None:
+        """The hash its @approved-<hash> tag records, if any."""
+        found = [m.group(1) for t in self.tags if (m := APPROVED_TAG_RE.fullmatch(t))]
+        return found[-1] if found else None
+
+    def approval_hash(self, requirement_ids: list[str]) -> str:
+        """What an approval records: the requirements it tests (given by the caller,
+        who knows which tags are requirements), the file's Background, which is
+        published with it, and its name and steps, with spacing normalised.
+        Comments and other tags do not count."""
+        rule = f"Rule: {self.rule}" if self.rule else ""
+        text = "\n".join([self.background, rule, self.rule_background, self.text()])
+        lines = [" ".join(line.split()) for line in text.split("\n")]
+        content = "\n".join([" ".join(sorted(requirement_ids)), *filter(None, lines)])
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()[:7]
+
+    def approval_changed(self, requirement_ids: list[str]) -> bool:
+        recorded = self.approved_hash
+        return recorded is not None and recorded[:7] != self.approval_hash(requirement_ids)
 
     def text(self) -> str:
         """The scenario as published: no tags, no comments."""
@@ -96,6 +125,10 @@ def parse(source: str) -> FeatureFile:
     pending_lines: list[int] = []
     block: str | None = None  # "background" | "scenario" | "examples"
     current: Scenario | None = None
+    in_rule = False
+    rule_title = ""
+    rule_background: list[str] = []  # the Background of the current Rule
+    background = ff.background  # where Background lines go: the Feature's or a Rule's
     table: str | None = None  # "step" | "examples-header" | "examples-row"
     width = 0
     fence: str | None = None
@@ -107,7 +140,7 @@ def parse(source: str) -> FeatureFile:
 
     def keep(raw: str) -> None:
         if block == "background":
-            ff.background.append(raw)
+            background.append(raw)
         elif current is not None and block in ("scenario", "examples"):
             current.lines.append(raw)
 
@@ -151,9 +184,11 @@ def parse(source: str) -> FeatureFile:
             elif keyword == "Rule":
                 rule_tags, block, current = pending, None, None
                 ff.header_tag_lines += pending_lines
+                in_rule, rule_background, rule_title = True, [], title
             elif keyword == "Background":
                 block, current = "background", None
-                ff.background.append(raw)
+                background = rule_background if in_rule else ff.background
+                background.append(raw)
             elif keyword in ("Examples", "Scenarios"):
                 if current is None or not current.outline or block not in ("scenario", "examples"):
                     problem(lineno, "gherkin-structure", "Examples belong to a Scenario Outline.")
@@ -171,6 +206,8 @@ def parse(source: str) -> FeatureFile:
                     tags=[*feature_tags, *rule_tags, *pending],
                     tag_lines=list(pending_lines),
                     outline=keyword in ("Scenario Outline", "Scenario Template"),
+                    rule_lines=rule_background,
+                    rule=rule_title,
                 )
                 current.lines.append(raw)
                 ff.scenarios.append(current)
@@ -254,6 +291,9 @@ def parse(source: str) -> FeatureFile:
         ff.problems.append((1, Finding("gherkin-structure", ERROR, "No 'Feature:' in this file.")))
     for scenario in ff.scenarios:
         scenario.findings += _scenario_findings(scenario)
+    for sc in ff.scenarios:
+        sc.background = ff.background_text()
+        sc.rule_background = textwrap.dedent("\n".join(sc.rule_lines)).strip("\n")
     return ff
 
 

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import run
+from tests.conftest import publish_yes, run
 from tests.fake_linear import FakeLinear
 from tests.test_policies import with_policies
 
@@ -86,14 +86,14 @@ def test_publish_dry_run_then_write_only_the_managed_section(linear):
     assert "+## Requirements (EARS)" in r.output and "Nothing written" in r.output
     assert linear.mutations() == []
 
-    r = run("publish", "ENG-12", "--yes")
+    r = publish_yes("ENG-12")
     assert r.exit_code == 0, r.output
     assert "Updated ENG-12 in linear." in r.output
     assert linear.issues["ENG-12"]["description"] == (
         f"Intro.\n\n## Notes\n\nKeep *this*.\n\n## Requirements (EARS)\n\n1. {SENTENCE}\n"
     )
     assert json.loads(run("check", "--json").output)["summary"]["warnings"] == 0
-    r = run("publish", "ENG-12", "--yes")
+    r = publish_yes("ENG-12")
     assert "already shows these requirements" in r.output
     assert len(linear.mutations()) == 1
 
@@ -107,21 +107,21 @@ def test_publish_is_blocked_when_something_needs_review(linear):
     run("new", "-c", "billing-app", "-f", "refunds", "--source", "ENG-12", "--text", SENTENCE)
     run("approve", "ENG-12.1")
     linear.issues["ENG-12"]["description"] = "New text.\n"
-    r = run("publish", "ENG-12", "--yes")
+    r = publish_yes("ENG-12")
     assert r.exit_code == 1 and "changed after ENG-12.1 were written" in r.output
     assert "[source changed]" in run("list").output  # the publish stored the new version
     run("trace", "ENG-12.1", "--reviewed")
-    assert run("publish", "ENG-12", "--yes").exit_code == 0
+    assert publish_yes("ENG-12").exit_code == 0
     assert linear.issues["ENG-12"]["description"].startswith("New text.\n\n## Requirements")
 
 
 def test_publish_follows_the_policy(linear):
     with_policies(Path.cwd())
     approved_requirement(linear, labels=["acceptance"])
-    r = run("publish", "ENG-12", "--yes")
+    r = publish_yes("ENG-12")
     assert r.exit_code == 1 and "requires Gherkin scenarios" in r.output
     assert "--allow-incomplete" in r.output and linear.mutations() == []
-    assert run("publish", "ENG-12", "--yes", "--allow-incomplete").exit_code == 0
+    assert publish_yes("ENG-12", "--allow-incomplete").exit_code == 0
 
 
 def test_publish_stops_if_the_ticket_changes_meanwhile(linear):
@@ -133,8 +133,9 @@ def test_publish_stops_if_the_ticket_changes_meanwhile(linear):
         if len(gets) == 2:  # between the plan and the write
             issue["updatedAt"] = "2026-12-02T00:00:00Z"
 
+    plan = json.loads(run("publish", "ENG-12", "--json").stdout)["plan"]
     linear.after_get = someone_edits
-    r = run("publish", "ENG-12", "--yes")
+    r = run("publish", "ENG-12", "--yes", "--plan", plan)
     assert r.exit_code == 1 and "changed while publishing" in r.output
     assert linear.mutations() == []
 
@@ -142,7 +143,7 @@ def test_publish_stops_if_the_ticket_changes_meanwhile(linear):
 def test_publish_warns_when_linear_reformats_the_section(linear):
     approved_requirement(linear)
     linear.on_update = lambda text: text.replace("1. ", "1\\. ")
-    r = run("publish", "ENG-12", "--yes")
+    r = publish_yes("ENG-12")
     assert r.exit_code == 0
     assert "changed the formatting of the published sections" in r.output
     assert "rest of the description" not in r.output
@@ -162,7 +163,7 @@ def test_publish_a_local_ticket_needs_no_network(repo, monkeypatch):
     run("ticket", "create", "local", "--title", "Refunds", "--description", "All refunds.")
     run("new", "-c", "billing-app", "-f", "refunds", "--source", "LOC-1", "--text", SENTENCE)
     run("approve", "LOC-1.1")
-    r = run("publish", "LOC-1", "--yes")
+    r = publish_yes("LOC-1")
     assert r.exit_code == 0, r.output
     data = json.loads((repo / ".earsie" / "tickets" / "LOC-1.json").read_text())
     assert data["description"] == f"All refunds.\n\n## Requirements (EARS)\n\n1. {SENTENCE}\n"

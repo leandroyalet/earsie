@@ -72,16 +72,16 @@ def test_check_reports_errors_warnings_and_exit_code(repo):
     by_line = {q["line"]: [x["rule"] for x in q["findings"]] for q in data["requirements"]}
     assert by_line == {
         3: ["ears-no-shall"],
-        8: ["format-duplicate-id", "unmeasurable"],
-        15: [],
+        8: ["format-duplicate-id", "approval-unrecorded", "unmeasurable"],
+        15: ["snapshot-missing"],  # ENG-12 was never fetched
         21: ["format-duplicate-id", "format-status"],
     }
     assert [p["rule"] for p in data["file_problems"]] == ["format-id"]
-    assert data["summary"] == {"checked": 4, "errors": 5, "warnings": 1}
+    assert data["summary"] == {"checked": 4, "errors": 5, "warnings": 3}
 
     text = run("check").output
     assert "requirements/platform/login.md:3  PLAT-001  [not EARS]" in text
-    assert "4 requirements checked: 5 errors, 1 warning" in text
+    assert "4 requirements checked: 5 errors, 3 warnings" in text
 
 
 def test_check_source_and_component_rules(repo):
@@ -187,7 +187,10 @@ def test_move_keeps_id_metadata_and_notes(repo):
     )
     assert "already in" in run("move", "PLAT-002", "-c", "billing-app", "-f", "audit-trail").output
     assert run("move", "PLAT-001", "-c", "nope", "-f", "x").exit_code == 2
-    assert json.loads(run("check", "--json").output)["summary"]["errors"] == 0
+    # "the platform" is not a billing-app subject: the moved sentence needs its subject changed
+    report = json.loads(run("check", "--json").output)
+    assert report["summary"]["errors"] == 1
+    assert "'The platform' is the subject of component platform" in json.dumps(report)
     # the moved ID is not handed out again
     assert "PLAT-004" in run("new", "-c", "platform", "-f", "login", "--response", "log it").output
 

@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 
 from .. import __version__
+from ..storage.files import write_text_atomic
 
 SKILL_DIR = Path(".claude") / "skills" / "earsie"
 STAMP = ".earsie-install.json"
@@ -31,6 +32,7 @@ PREVIOUS = frozenset(
         "8732c5fdc19dd7427436305bc8f6a615be775b3a657ea2356eff5af1c7ff4cf7",
         "9eb8da8e720c15c83a621eb0fd3275ac8877546b02b2c4326ab6770d88827e13",
         "ee4dffe7510cc4737abbd1c91d2be6cbcc60276a04669eff30e5e00137f286c9",
+        "05013dd3730109a00527f4f1205987b97fe820c0a3a9cbcca90725f8b2227ede",  # 0.3.0
     }
 )
 
@@ -68,10 +70,9 @@ def _stamp(folder: Path) -> dict:
 
 
 def _write(folder: Path, text: str) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    write_text_atomic(folder / "SKILL.md", text)
     stamp = {"version": __version__, "sha256": _sha(text)}
-    (folder / STAMP).write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(folder / STAMP, json.dumps(stamp, indent=2) + "\n")
 
 
 def state(folder: Path) -> tuple[str, str]:

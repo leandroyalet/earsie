@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from ..core import sections
 from ..core.ears import parse
-from ..core.model import ERROR, Finding, Ticket
+from ..core.model import ERROR, SHORT_HASH, Finding, Ticket, approval_hash
 from ..storage import requirements as store
 from ..storage import tickets
 from ..storage.config import Config
@@ -54,6 +54,7 @@ class Trace:
 
 
 def trace(cfg: Config, ident: str, reviewed: bool = False) -> Trace:
+    ident = ident.strip().upper()  # eng-12.1 is ENG-12.1
     entries = store.load_all(cfg)[0]
     selected = [e for e in entries if e.id == ident]
     if selected:
@@ -111,7 +112,7 @@ class StatusChange:
 
 def set_status(cfg: Config, ids: list[str], status: str) -> list[StatusChange]:
     out = []
-    for req_id in ids:
+    for req_id in (i.strip().upper() for i in ids):
         matches = [e for e in store.load_all(cfg)[0] if e.id == req_id]
         if len(matches) != 1:
             problem = "not found" if not matches else "used by more than one requirement"
@@ -121,7 +122,9 @@ def set_status(cfg: Config, ids: list[str], status: str) -> list[StatusChange]:
         if status == "approved":
             result = next(r for r in check_repo(cfg, [entry.file]).results if r.line == entry.line)
             errors = [
-                f for f in result.findings if f.severity == ERROR and f.rule != "format-status"
+                f
+                for f in result.findings
+                if f.severity == ERROR and f.rule not in ("format-status", "approval-changed")
             ]
             if errors:
                 out.append(
@@ -129,7 +132,11 @@ def set_status(cfg: Config, ids: list[str], status: str) -> list[StatusChange]:
                 )
                 continue
         before = entry.meta.get("status")
-        store.set_meta(entry, "status", status)
+        if status == "approved":
+            store.set_meta(entry, "status", f"approved @ {approval_hash(entry.text)}")
+            entry.meta["status"] = "approved"
+        else:
+            store.set_meta(entry, "status", status)
         out.append(StatusChange(req_id, before=before))
     return out
 
@@ -156,12 +163,13 @@ def edit(cfg: Config, req_id: str, text: str) -> Edit:
     approving again. The ID, the source and the notes are kept.
     """
     text = " ".join(text.split())
+    req_id = req_id.strip().upper()
     matches = [e for e in store.load_all(cfg)[0] if e.id == req_id]
     if not matches:
         raise NotFoundError(f"no requirement {req_id}")
     entry = matches[0]
     status = entry.meta.get("status")
-    parsed, findings = check_sentence(text, cfg)
+    parsed, findings = check_sentence(text, cfg, cfg.folder_of(entry.file))
     out = Edit(
         req_id,
         str(entry.file.relative_to(cfg.root)),
@@ -194,6 +202,8 @@ class Export:
     approved: list[store.Entry]
     drafts: int
     stale: list[str]
+    changed: list[str]  # approved, but the sentence changed since: not exported
+    unrecorded: list[str]  # approved with no recorded text, and such scenarios: not published
     sections: list[str]
     ticket: Ticket | None
 
@@ -215,6 +225,8 @@ def export(cfg: Config, key: str) -> Export:
     """The managed sections for a ticket: its approved requirements."""
     derived = derived_from(cfg, key)
     approved = sorted((e for e in derived if e.meta.get("status") == "approved"), key=_suffix)
+    changed = [e.id for e in approved if approval_changed(e)]
+    approved = [e for e in approved if e.id not in changed]
     drafts = sum(e.meta.get("status") == "draft" for e in derived)
     parts = [sections.render_requirements([e.text for e in approved])] if approved else []
     ticket = tickets.load(cfg, key)
@@ -225,7 +237,27 @@ def export(cfg: Config, key: str) -> Export:
         if blocks:
             parts.append(sections.render_scenarios(blocks))
     stale = [e.id for e in approved if tickets.drift(cfg, *e.source) == tickets.CHANGED]
-    return Export(key, approved, drafts, stale, parts, ticket)
+    unrecorded = [e.id for e in approved if not e.approved_hash]
+    if approved and _gherkin_wanted(cfg, ticket):
+        from . import scenarios
+
+        ids = {e.id for e in approved}
+        changed += scenarios.changed(cfg, ids)  # left out above; publishing waits for them
+        if len(parts) > 1:
+            unrecorded += scenarios.unrecorded(cfg, ids)
+    return Export(key, approved, drafts, stale, changed, unrecorded, parts, ticket)
+
+
+def approve_target(item: str) -> str:
+    """What to give `earsie approve` for an item of Export.changed or .unrecorded:
+    'ENG-1.1' -> ENG-1.1; "'Name' in requirements/x.feature" -> the file."""
+    return item.rsplit(" in ", 1)[1] if " in " in item else item
+
+
+def approval_changed(entry: store.Entry) -> bool:
+    """Approved, but the sentence is no longer the one that was approved."""
+    recorded = entry.approved_hash
+    return bool(recorded) and approval_hash(entry.text) != recorded[:SHORT_HASH]
 
 
 def _gherkin_wanted(cfg: Config, ticket: Ticket | None) -> bool:

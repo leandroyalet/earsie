@@ -18,6 +18,7 @@ class Stored:
     outcome: str  # new | unchanged | changed
     stale: list[str]  # requirements written from an earlier version
     diff: str | None
+    policy_changed: tuple[str, str] | None = None  # (before, now), when the fetch changed it
 
 
 def resolve_key(cfg: Config, ref: str) -> str:
@@ -56,13 +57,18 @@ def store_all(cfg: Config, items: list[Ticket]) -> list[Stored]:
     out = []
     for t in items:
         outcome, previous = tickets.save(cfg, t)
+        # Labels, state and sub-tickets pick the policy: a fetch can change it.
+        changed = None
+        if previous is not None:
+            before, now = policy_for(cfg, previous)[0].name, policy_for(cfg, t)[0].name
+            changed = (before, now) if before != now else None
         stale = [
             e.id
             for e in entries
             if e.source and e.source[0] == t.identifier and not t.hash.startswith(e.source[1])
         ]
         diff = tickets.diff(previous, t) if stale and outcome == "changed" else None
-        out.append(Stored(t, outcome, stale, diff))
+        out.append(Stored(t, outcome, stale, diff, changed))
     return out
 
 
@@ -114,8 +120,11 @@ def coverage(
 ) -> policy.Coverage:
     entries = store.load_all(cfg)[0] if entries is None else entries
     chosen, reason = policy_for(cfg, ticket)
+    from .requirements import approval_changed
+
+    # A requirement changed after its approval needs approving again: a draft.
     derived = [
-        (e.id, e.meta.get("status"))
+        (e.id, "draft" if approval_changed(e) else e.meta.get("status"))
         for e in entries
         if e.source and e.source[0] == ticket.identifier
     ]
@@ -161,6 +170,61 @@ def status(cfg: Config, key: str, tree: bool = False) -> list[StatusRow]:
     return rows
 
 
+@dataclass
+class CreatePlan:
+    provider: str
+    scope: str | None  # Linear team or GitHub repo
+    title: str
+    description: str
+    parent: str | None
+    labels: list[str]
+
+
+def plan_create(
+    cfg: Config,
+    provider_name: str,
+    title: str,
+    description: str = "",
+    scope: str | None = None,
+    parent: str | None = None,
+    labels: list[str] | None = None,
+) -> CreatePlan:
+    """What `create` would send, checked without contacting the tracker, so a
+    preview refuses what the write would refuse."""
+    if not title.strip():
+        raise tickets.TicketError("a ticket needs a title")
+    parent = resolve_key(cfg, parent) if parent else None
+    if parent and provider_name != "local" and tickets.provider_for(cfg, parent) != provider_name:
+        raise tickets.TicketError(
+            f"{parent} is in {tickets.provider_for(cfg, parent)}: a {provider_name} ticket "
+            "cannot be its sub-ticket (they would be in different trackers)"
+        )
+    if provider_name == "linear":
+        if not scope:
+            if parent:
+                scope = parent.split("-", 1)[0]
+            elif len(cfg.linear_teams) == 1:
+                scope = cfg.linear_teams[0]
+            else:
+                raise tickets.TicketError("Linear needs a team: pass --team, e.g. --team ENG")
+        scope = scope.upper()
+        if cfg.linear_teams and scope not in cfg.linear_teams:
+            raise tickets.TicketError(
+                f"team '{scope}' is not in [providers.linear] teams "
+                f"({', '.join(cfg.linear_teams)}) in earsie.toml"
+            )
+    if provider_name == "github":
+        if not scope and parent:
+            scope = cfg.github_repos.get(parent.split("-", 1)[0])
+        if not scope:
+            raise tickets.TicketError("GitHub needs a repo: pass --repo owner/name")
+        if cfg.github_key(scope) is None:
+            raise tickets.TicketError(
+                f"repo '{scope}' has no key in earsie.toml; add it under [[providers.github.repos]]"
+            )
+    return CreatePlan(provider_name, scope, title.strip(), description, parent, labels or [])
+
+
 def create(
     cfg: Config,
     provider_name: str,
@@ -171,22 +235,10 @@ def create(
     labels: list[str] | None = None,
 ) -> Ticket:
     """Create a ticket in a tracker (or locally) and store it."""
-    if not title.strip():
-        raise tickets.TicketError("a ticket needs a title")
-    parent = resolve_key(cfg, parent) if parent else None
-    if provider_name == "linear" and not scope:
-        if parent:
-            scope = parent.split("-", 1)[0]
-        elif len(cfg.linear_teams) == 1:
-            scope = cfg.linear_teams[0]
-    if provider_name == "github" and not scope and parent:
-        scope = cfg.github_repos.get(parent.split("-", 1)[0])
-    if provider_name == "github" and scope and cfg.github_key(scope) is None:
-        raise tickets.TicketError(
-            f"repo '{scope}' has no key in earsie.toml; add it under [[providers.github.repos]]"
-        )
+    p = plan_create(cfg, provider_name, title, description, scope, parent, labels)
+    parent = p.parent
     adapter = providers.get(cfg, provider_name)
-    ticket = adapter.create(scope, title.strip(), description, parent=parent, labels=labels)
+    ticket = adapter.create(p.scope, p.title, description, parent=parent, labels=labels)
     if provider_name != "local":
         store_all(cfg, [ticket])
         if parent:
@@ -194,12 +246,20 @@ def create(
     return ticket
 
 
-def link(cfg: Config, child: str, parent: str, replace: bool = False) -> None:
-    """Make one ticket the sub-ticket of another, in its tracker."""
+def plan_link(cfg: Config, child: str, parent: str) -> tuple[str, str, str]:
+    """(child, parent, tracker), checked without contacting the tracker."""
     child, parent = resolve_key(cfg, child), resolve_key(cfg, parent)
+    if child == parent:
+        raise tickets.TicketError(f"{child} cannot be a sub-ticket of itself")
     name = tickets.provider_for(cfg, child)
     if name != "local" and tickets.provider_for(cfg, parent) != name:
         raise tickets.TicketError(f"{child} and {parent} are in different trackers")
+    return child, parent, name
+
+
+def link(cfg: Config, child: str, parent: str, replace: bool = False) -> None:
+    """Make one ticket the sub-ticket of another, in its tracker."""
+    child, parent, name = plan_link(cfg, child, parent)
     providers.get(cfg, name).set_parent(child, parent, replace=replace)
     if name != "local":
         _refresh(cfg, [child, parent])

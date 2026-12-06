@@ -120,7 +120,9 @@ def render_requirements(texts: list[str]) -> str:
 
 def render_scenarios(scenarios: list[str]) -> str:
     body = "\n\n".join(s.strip("\n") for s in scenarios)
-    return f"## {SCENARIOS_TITLE}\n\n```gherkin\n{body}\n```\n"
+    # Longer than any run of backticks inside, so a ``` doc string cannot close it.
+    fence = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`+", body))])
+    return f"## {SCENARIOS_TITLE}\n\n{fence}gherkin\n{body}\n{fence}\n"
 
 
 def with_sections(description: str, sections: list[str]) -> str:

@@ -123,15 +123,16 @@ class Local:
         title: str | None = None,
         description: str | None = None,
         labels: list[str] | None = None,
+        state: str | None = None,
     ) -> tuple[str, Ticket]:
         old = self.get(key)
         if title is not None and not title.strip():
             raise Invalid("a ticket needs a title")
-        changes = {
-            k: v
-            for k, v in (("title", title), ("description", description), ("labels", labels))
-            if v is not None
-        }
+        if state is not None and not state.strip():
+            raise Invalid("a state needs a name, e.g. open or closed")
+        given = (("title", title), ("description", description), ("labels", labels),
+                 ("state", state.strip() if state else None))  # fmt: skip
+        changes = {k: v for k, v in given if v is not None}
         new = self._rebuilt(old, **changes)
         new.updated_at = datetime.now(UTC).isoformat(timespec="seconds")
         outcome, _ = tickets.save(self.cfg, new)
