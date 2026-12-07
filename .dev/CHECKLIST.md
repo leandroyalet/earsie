@@ -103,6 +103,71 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
 - [x] Every test that uses a workspace runs in both scopes (conftest `repo`)
 - [x] No credential in any file in either scope
 
+## Requirement quality engine (2026-12-06)
+
+- [x] Word-level detectors of core/rules.py exposed with spans and shared by
+      `check` and the engine; `check` unchanged [test_detectors, test_rules,
+      test_safety_and_limits]
+- [x] Notation-neutral segmentation: conditions leading or trailing, any modal
+      verb, predicate, missing actor [test_quality_segment]
+- [x] Six dimensions, each rule in exactly one; issue vs potential; severity,
+      evidence, message and review area [test_quality_rules, test_quality_segment]
+- [x] Scoring: integer penalties, repeats capped at twice, overlapping evidence
+      and subsumed rules not counted twice, weighted mean rounded half up,
+      not-assessed dimensions out of the denominator, critical issues listed
+      apart, ruleset version pinned to a digest [test_quality_scoring]
+- [x] Consistency only with related requirements: opposite responses,
+      different numbers, variant spellings [test_quality_consistency]
+- [x] EARS compliance kept out of the score: no import of the EARS parser,
+      notation-only pairs score the same [test_quality_independence]
+- [x] `[quality]` weights, pass_score, disable; `[rules]` "off" honoured
+      [test_quality_config, test_quality_service]
+- [x] `earsie assess [ID...] [--text]`: storage, ticket keys, related sets,
+      EARS apart, JSON contract, exit 1 on a failing requirement
+      [test_quality_service, test_assess_cli, test_agent_cli]
+- [x] `earsie compare [TICKET] [--original] [--to] [--to-text]`: one-to-one and
+      one-to-many, pooled issues, resolved/remaining/introduced, information
+      loss and additions, semantic equivalence never claimed, exit 1 on a
+      regression [test_compare_core, test_compare_cli, test_agent_cli]
+- [x] Same bytes on every run, any hash seed, any file order
+      [test_quality_determinism]
+- [x] Self-review of the engine, each defect reproduced and fixed
+      [test_quality_review]: quadratic time on long text; a wide and/or
+      clause hiding a vague term; a range "1-2" taken for a spelling of "12";
+      a modal inside a condition or trailing clause read as a missing response
+      or a second obligation; text with no words scored 100; "as long as";
+      "the former owner"; quality words inside a condition; "U.S." ending a
+      sentence; a Markdown heading joined to the next line [test_compare_cli];
+      a subsumed issue reported as introduced [test_compare_core]; the
+      repository's own requirements have no actual issue (read only)
+- [x] README "Measuring requirement quality"; skill guidance; 0.5.0 skill
+      recognised as outdated
+- [x] Second, independent review: 14 defects, each reproduced and fixed
+      [test_quality_review2, test_quality_independence]: a text stating no
+      behaviour passed (now a critical missing-response; obligation markers
+      "is required to", "need to", "has to", "want to"; stated actions); a
+      critical issue hidden when no weighted dimension is assessed, and "???"
+      not assessed; one-to-many pooling collapsing distinct defects (now only
+      true copies); notation-only pairs scoring differently (chained
+      conditions, trailing "where", "is required to", a stated action); a
+      bullet list read as one sentence; subsumption across the whole
+      requirement (now in the same place), and one missing threshold counted
+      twice; "as soon as" read as vague; "???" and "Mr." ending a sentence
+      (also in `check`); a modal in reported content as a second obligation;
+      conflicts found only with a comma after the condition; "sign-in" vs "to
+      sign in" as variant spellings; a deprecated requirement named with
+      `--to` compared silently (now `status` and `warnings`); `ears.after`
+      typed apart from `ears.before` (now `compliant`, `compliant_count`,
+      `total`); an escape clause between commas read as a joined action
+- [x] Missing behaviour split by certainty: critical `missing-response` only
+      with no candidate main clause (conditions only, a noun phrase, a single
+      word, a bare modal); a clause-like text with no known verb gets the
+      potential `unrecognised-behaviour`; plural subjects with no determiner
+      ("Managers approve refunds") are stated actions; realistic prose has no
+      critical issue [test_quality_review2]
+- [ ] Calibrate penalties, weights and thresholds against requirements people
+      have rated (the model is an uncalibrated heuristic)
+
 ## Not yet verified against the real services
 
 The fakes encode what the adapters send and expect. Each item needs one real run.
@@ -151,6 +216,20 @@ The fakes encode what the adapters send and expect. Each item needs one real run
 - The EARS limit rules are word patterns: `formula` misses formulas in words
   ("twice the amount"), `constraint` knows a fixed list of phrasings, and
   `decision-table` groups only requirements in one file with the same When.
+
+- Quality engine: English word patterns only. Known false positives: `pronoun`
+  on an unambiguous "it", `passive-voice` takes any "by" as an actor,
+  `unmeasurable` on "short"/"high" used without a quantity, `absolute` on a
+  legitimate "never", `missing-threshold` on "availability of a function".
+  Segmentation is approximate (an actor only before a modal or as a bare verb;
+  "if" meaning "whether" read as a condition).
+- Consistency finds only negation and number differences between otherwise
+  identical statements, and variant spellings of hyphenated terms.
+- Information loss is lexical: paraphrases, number words and unit changes are
+  missed or falsely flagged; the ticket title is not compared; Markdown is read
+  line by line.
+- Sentence-level rules (`long-sentence`, `multiple-sentences`...) are matched
+  before/after by rule alone, so a different long sentence reads as remaining.
 
 ## Future
 

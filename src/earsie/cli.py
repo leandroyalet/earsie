@@ -77,6 +77,7 @@ def _is_usage_error(error: Exception) -> bool:
 # so commands run in parallel (as agents do) cannot lose a write or reuse an ID.
 _READ_ONLY = {
     "check", "list", "status", "export", "config", "doctor", "projects", "init", "install",
+    "assess", "compare",
     "ticket show", "ticket list",
     "workspace",  # changes the user's settings, not a workspace
 }  # fmt: skip
@@ -498,6 +499,229 @@ def check(
         raise _emit(report.to_dict(), 1 if report.errors else 0)
     _print_report(report)
     raise typer.Exit(1 if report.errors else 0)
+
+
+# ---------------------------------------------------------------- assess
+
+
+def _issue_line(i) -> str:
+    note = "  (potential)" if i.kind == "potential" else ""
+    if i.suppressed_by:
+        note += f"  (not counted: {i.suppressed_by})"
+    return f"  {i.severity:<8}  {i.rule:<20} '{_short(i.evidence)}'  {i.message}{note}"
+
+
+def _short(text: str, limit: int = 60) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _dimension_line(dimensions) -> str:
+    parts = []
+    for d in dimensions:
+        if d.score is None:
+            parts.append(f"{d.name} n/a ({d.reason})")
+        else:
+            parts.append(f"{d.name} {d.score}" + ("" if d.weight else " (weight 0)"))
+    return "  " + "  ".join(parts)
+
+
+def _ears_line(ears: dict) -> str:
+    if ears["compliant"] is None:
+        return "  EARS: not assessed"
+    pattern = f" [{ears['pattern']}]" if ears["pattern"] else ""
+    rules = sorted({f["rule"] for f in ears["findings"]})
+    found = f"  ({', '.join(rules)})" if rules else ""
+    return f"  EARS: {'compliant' if ears['compliant'] else 'not compliant'}{pattern}{found}"
+
+
+def _score_text(a) -> str:
+    from .core.quality import tenths
+
+    return "-" if a.score is None else f"{tenths(a.score):.1f}"
+
+
+def _print_assessed(r) -> None:
+    a = r.assessment
+    where = f"  {r.file}:{r.line}" if r.file else ""
+    typer.echo(f"{r.id or '(text)'}  {a.status}  {_score_text(a)}{where}")
+    if a.reason:
+        typer.echo(f"  ({a.reason})")
+    typer.echo(_dimension_line(a.dimensions))
+    for i in a.issues:
+        typer.echo(_issue_line(i))
+    typer.echo(_ears_line(r.ears))
+
+
+@app.command()
+def assess(
+    targets: Annotated[
+        list[str] | None,
+        typer.Argument(
+            metavar="[ID]...",
+            help="Requirement IDs or ticket keys. Default: every requirement not deprecated.",
+        ),
+    ] = None,
+    text: Annotated[
+        str | None, typer.Option(help="Assess one requirement given as text instead.")
+    ] = None,
+    as_json: _Json = False,
+) -> None:
+    """Measure requirement quality in six dimensions, with EARS compliance shown apart.
+
+    The score is a heuristic (see the README): every point lost is traced to a
+    rule and the text it matched. A ticket key assesses the requirements
+    derived from it. Exits with 1 if any requirement fails; that is a result,
+    not an error.
+    """
+    from . import __version__
+    from .core.quality import FAIL, RULESET_VERSION
+    from .services import quality as svc
+
+    cfg = _load()
+    if text is not None:
+        if targets:
+            raise _fail("--text cannot be combined with IDs")
+        if not text.strip():
+            raise _fail("--text is empty; give the requirement to assess")
+        rows = [svc.assess_text(cfg, text)]
+    else:
+        rows = svc.assess_ids(cfg, targets or [])
+    code = 1 if any(r.assessment.status == FAIL for r in rows) else 0
+    summary = svc.summary(rows)
+    if as_json:
+        raise _emit(
+            {
+                "evaluator_version": __version__,
+                "ruleset_version": RULESET_VERSION,
+                "scoring": svc.scoring_of(cfg),
+                "summary": summary,
+                "requirements": [r.to_dict() for r in rows],
+            },
+            code,
+        )
+    for r in rows:
+        _print_assessed(r)
+    n, k = summary["assessed"], summary["critical"]
+    typer.echo(
+        f"{n} requirement{'s' if n != 1 else ''} assessed: {summary['pass']} pass, "
+        f"{summary['fail']} fail, {summary['not_assessed']} not assessed; "
+        f"{k} critical issue{'s' if k != 1 else ''}"
+    )
+    raise typer.Exit(code)
+
+
+# ---------------------------------------------------------------- compare
+
+
+def _num(value) -> str:
+    return "n/a" if value is None else str(value)
+
+
+def _signed(value) -> str:
+    return "" if value is None else f"{value:+}"
+
+
+def _print_comparison(out: dict) -> None:
+    rel = out["relationship"]
+    original = rel["original"]["id"] or "the original text"
+    ids = ", ".join(t["id"] for t in rel["transformed"])
+    typer.echo(f"{original} -> {ids}  ({rel['type']})")
+    score = out["score"]
+    before, after = _num(score["before"]), _num(score["after"])
+    typer.echo(f"Score  {before} -> {after}  {_signed(score['delta'])}  {out['verdict']}")
+    typer.echo(f"  {'dimension':<18} {'before':>6} {'after':>6} {'delta':>6}")
+    excluded = {d["name"]: d["reason"] for d in out["excluded_dimensions"]}
+    for d in out["dimensions"]:
+        note = f"  (not compared: {excluded[d['name']]})" if d["name"] in excluded else ""
+        typer.echo(f"  {d['name']:<18} {_num(d['before']):>6} {_num(d['after']):>6} "
+                   f"{_signed(d['delta']):>6}{note}")  # fmt: skip
+    for title, items in out["issues"].items():
+        if items:
+            typer.echo(f"{title.capitalize()} ({len(items)})")
+            for i in items:
+                where = f"  ({', '.join(i['members'])})" if i["members"] else ""
+                kind = "  (potential)" if i["kind"] == "potential" else ""
+                typer.echo(f"  {i['severity']:<8}  {i['rule']:<20} '{_short(i['evidence'])}'"
+                           f"{where}{kind}")  # fmt: skip
+    ears = out["ears"]
+    before_ears = {True: "compliant", False: "not compliant", None: "not assessed"}
+    typer.echo(f"EARS: before {before_ears[ears['before']['compliant']]}; after "
+               f"{ears['after']['compliant_count']} of {ears['after']['total']} "
+               "compliant")  # fmt: skip
+    structural = out["structural"]
+    for title, items in (("Information loss", structural["information_loss"]),
+                         ("Added in the rewrite", structural["additions"])):  # fmt: skip
+        if items:
+            typer.echo(f"{title} (structural; check by hand)")
+            for w in items:
+                note = "  (low confidence)" if w["confidence"] == "low" else ""
+                typer.echo(f"  {w['rule']:<20} '{_short(w['evidence'])}'  {w['message']}{note}")
+    typer.echo("Semantic equivalence: not assessed (human review)")
+
+
+@app.command()
+def compare(
+    ticket: Annotated[
+        str | None,
+        typer.Argument(
+            metavar="[TICKET]",
+            help="A stored ticket: its description is the original, and the requirements "
+            "derived from it the rewrite.",
+        ),
+    ] = None,
+    original: Annotated[
+        str | None, typer.Option(help="The original requirement, as text, instead of a ticket.")
+    ] = None,
+    to: Annotated[
+        list[str] | None,
+        typer.Option("--to", metavar="ID", help="A rewritten requirement, by ID. Repeatable."),
+    ] = None,
+    to_text: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--to-text", metavar="TEXT", help="A rewritten requirement, as text. Repeatable."
+        ),
+    ] = None,
+    as_json: _Json = False,
+) -> None:
+    """Compare an original requirement with what it was rewritten into.
+
+    One rewritten requirement or several: each keeps its own assessment, and
+    the set is scored with each distinct issue counted once. Reports resolved,
+    remaining and introduced issues, EARS compliance, and numbers, names,
+    negations and conditions the rewrite lost. Whether the meaning is the same
+    is not assessed: that needs a person. Exits with 1 if the rewrite regressed.
+    """
+    from . import __version__
+    from .core.compare import REGRESSED
+    from .core.quality import RULESET_VERSION
+    from .services import quality as svc
+
+    if ticket is not None and original is not None:
+        raise _fail("give a TICKET or --original, not both")
+    if ticket is None and original is None:
+        raise _fail("give a TICKET, or the original text with --original")
+    if original is not None and not original.strip():
+        raise _fail("--original is empty; give the original requirement")
+    to = list(dict.fromkeys(t.strip().upper() for t in to or []))
+    to_text = to_text or []
+    if original is not None and not (to or to_text):
+        raise _fail("with --original, name the rewritten requirements with --to or --to-text")
+    if any(not t.strip() for t in to_text):
+        raise _fail("--to-text is empty; give the rewritten requirement")
+    cfg = _load()
+    out = {
+        "evaluator_version": __version__,
+        "ruleset_version": RULESET_VERSION,
+        **svc.compare(cfg, ticket, original, to, to_text),
+    }
+    code = 1 if out["verdict"] == REGRESSED else 0
+    if as_json:
+        raise _emit(out, code)
+    for warning in out["warnings"]:
+        typer.echo(f"warning: {warning}", err=True)
+    _print_comparison(out)
+    raise typer.Exit(code)
 
 
 # ---------------------------------------------------------------- new
@@ -1867,6 +2091,11 @@ def config_(
         "ticket_policies": cfg.ticket_policies,
         "rules": cfg.rule_severity,
         "vague_terms": {"extra": list(cfg.vague_extra), "ignore": list(cfg.vague_ignore)},
+        "quality": {
+            "weights": cfg.quality_weights,
+            "pass_score": cfg.quality_pass_score,
+            "disable": list(cfg.quality_disabled),
+        },
         "local_key": cfg.local_key,
         "providers": {"linear": {"teams": list(cfg.linear_teams)}, "github": {"repos": github}},
     }
@@ -1888,6 +2117,9 @@ def config_(
         typer.echo(f"ticket       {key} -> {name}")
     for rule, severity in sorted(cfg.rule_severity.items()):
         typer.echo(f"rule         {rule} = {severity}")
+    weights = "  ".join(f"{d} {w}" for d, w in cfg.quality_weights.items())
+    disabled = f"  disabled: {', '.join(cfg.quality_disabled)}" if cfg.quality_disabled else ""
+    typer.echo(f"quality      pass {cfg.quality_pass_score}  {weights}{disabled}")
     if cfg.linear_teams:
         typer.echo(f"linear       teams: {', '.join(cfg.linear_teams)}")
     for g in github:

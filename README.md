@@ -431,6 +431,8 @@ exit code 2 and a message naming the key.
 | `[tickets."<KEY>"]` `policy` | One ticket's policy, set by hand. |
 | `[rules]` | `<rule> = "off"`, `"warning"` or `"error"`, for the rules below that are not EARS syntax or file format. An unknown name is refused, with the closest one suggested. |
 | `[vague_terms]` `extra`, `ignore` | Words added to, or removed from, the `vague-term` list. |
+| `[quality]` `pass_score`, `disable` | For `assess` and `compare`: the score a requirement and a dimension need to pass (0-100, default 70), and quality rules to skip. A shared rule set `"off"` under `[rules]` (`vague-term`, `pronoun`...) is skipped too; the skipped rules are listed in every result. |
+| `[quality.weights]` | `ambiguity`, `verifiability`, `completeness`, `atomicity`, `understandability`, `consistency`: whole numbers, 0 or more, at least one above 0, need not add up to 100. Unset ones keep their default (25, 20, 20, 15, 10, 10); 0 leaves a dimension out of the score. |
 | `[providers.linear]` `teams` | Linear team keys; with one, `ticket create` needs no `--team`. |
 | `[providers.github]` `repos` | `{ repo = "owner/name", key = "BGH" }` for each repo whose issues are used. |
 | `[providers.local]` `key` | The key of local tickets (`LOC`). |
@@ -500,11 +502,39 @@ stderr.
   Findings are part of the result, never an `error`: a check with errors has
   `"success": false`, `"valid": false` and exit code 1.
 - Field names are stable; new fields may be added.
+- `assess` prints `evaluator_version`, `ruleset_version`, `scoring` (`weights`,
+  `pass_score`, `disabled_rules`), `summary` (`assessed`, `pass`, `fail`,
+  `not_assessed`, `critical`) and `requirements`: each with `id`, `file`,
+  `line`, `text`, `status` (`pass`, `fail`, `not_assessed`), `score` (one
+  decimal, or null), `reason`, `dimensions` (always the six, in order: `name`,
+  `weight`, `status`, `score`, `reason`, `penalty`), `issues` (`rule`,
+  `dimension`, `severity`, `kind`, `evidence`, `message`, `review`, `penalty`,
+  `suppressed_by`), `critical`, and `ears` (`compliant`, `pattern`,
+  `findings`). Exit 1 when a requirement fails.
+- `compare` prints the versions and `scoring`, `relationship` (`type`
+  one-to-one or one-to-many; `original` `kind`, `id`, `hash`; `transformed`
+  `id` (`#n` for the n-th `--to-text`), `link` (`source`, `explicit`, `text`),
+  `status` (the requirement's status, null for text), `source_state`),
+  `warnings` (a list of strings: a deprecated requirement named or left out),
+  `before` (an assessment), `after` (`aggregation`
+  `pooled-issues`, `score`, `dimensions`, `critical`, `members` `mean`, `min`,
+  `lowest`, and each member's assessment under `requirements`),
+  `compared_dimensions`, `excluded_dimensions`, `score` (`before`, `after`,
+  `delta`), `dimensions` (`name`, `before`, `after`, `delta`), `issues`
+  (`resolved`, `remaining`, `introduced`, each with `rule`, `dimension`,
+  `severity`, `kind`, `evidence`, `message`, `members`), `ears` (`before`
+  `compliant`: true, false or null; `after` `compliant`: true when every
+  rewritten requirement is, `compliant_count`, `total`), `structural`
+  (`information_loss`, `additions`: `rule`, `evidence`, `message`,
+  `confidence`), `semantic_equivalence` and `verdict` (`improved`,
+  `unchanged`, `regressed`, or `not_assessed` when no dimension can be
+  compared and no critical issue is introduced). Exit 1 when the verdict is
+  `regressed`.
 
 | Exit | `error.code` | Meaning |
 |---|---|---|
 | 0 | | Done. |
-| 1 | `refused`, `conflict`, or none (findings) | Errors found, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing, a publish plan that no longer matches, another command holding the workspace too long. |
+| 1 | `refused`, `conflict`, or none (findings) | Errors found, a requirement that fails `assess`, a `compare` that regressed, or the command refused: nothing approved to export, a blocked publish, a ticket changed while publishing, a publish plan that no longer matches, another command holding the workspace too long. |
 | 2 | `usage`, `not_found`, `config`, `data` | A wrong request, something that does not exist, a mistake in `earsie.toml`, or a stored file that cannot be read. |
 | 3 | `auth`, `tracker` | A credential is missing or refused (`auth`); Linear or GitHub refused or could not be reached (`tracker`). |
 | 4 | `internal` | A bug in earsie. With `--json` it is still one JSON object; please report the message. |
@@ -541,6 +571,8 @@ jobs:
 | `doctor [--online]` | Check the installation, the workspace and the credentials | |
 | `config` | Show the workspace in use, why, and its settings | |
 | `check [PATH... \| ID...] [--text]` | Check requirements, scenarios and policies | |
+| `assess [ID...] [--text]` | Score requirement quality; EARS compliance apart | |
+| `compare [TICKET] [--original] [--to ID] [--to-text]` | Compare an original with its rewrite | |
 | `new` | Add a requirement as a draft | workspace |
 | `edit ID --text` | Replace a requirement's sentence | workspace |
 | `scenario add --text \| --input` | Add scenarios as drafts beside their requirements | workspace |
@@ -629,6 +661,248 @@ These rules point such requirements out. They are warnings, all but
 clause, so state the condition with If ... then or While. The notes under a
 requirement are free text, so a table or diagram goes there; the requirement
 keeps the testable sentence.
+
+## Measuring requirement quality
+
+`earsie assess` scores how good a requirement is, whatever its notation, and
+`earsie compare` measures what a rewrite (into EARS, usually) changed. Both
+are deterministic: the same text, settings and earsie version give the same
+bytes, with no LLM, network or clock involved. Every point lost is traced to a
+rule, the text it matched and an explanation; earsie never rewrites a
+requirement, it only points at what a person should review.
+
+**The score is a heuristic.** Its rules, penalties, weights and thresholds are
+initial hypotheses that need empirical calibration; it is not a proven measure
+of semantic quality. A score of 100 means that no rule found anything, not that
+the requirement is right.
+
+### Dimensions and rules
+
+Six dimensions, each scored 0-100. Every rule belongs to exactly one of them.
+An **issue** is a defect the rule detects; a **potential** issue is a
+heuristic warning that may be a false positive, and costs less.
+
+| Dimension | Rule | Kind, severity | Detects |
+|---|---|---|---|
+| Ambiguity | `vague-term` | issue, medium | "fast", "user-friendly", "etc." (the `check` list, with `[vague_terms]`) |
+| | `escape-clause` | issue, high | "if possible", "where feasible" |
+| | `and-or` | issue, medium | "and/or" |
+| | `pronoun` | potential, low | "it", "they" after the modal verb |
+| | `mixed-and-or` | potential, low | "and" and "or" in one clause with no comma |
+| Verifiability | `unmeasurable` | issue, high | "quickly", "large" with no number within 6 words after or 3 before ("as long as" and the condition "as soon as" excepted; "as soon as possible" counts) |
+| | `unverifiable-outcome` | issue, medium | "maximise", "optimise", "improve", "try to" after the modal, no number in the sentence |
+| | `missing-threshold` | potential, medium | "response time", "latency", "availability", "scalable" in the main clause (not a condition), with no number in the sentence |
+| | `absolute` | potential, low | "always", "never", "at all times" in the main clause |
+| Completeness | `missing-response` | issue, critical | certainly no behaviour: only condition clauses ("When the user submits the order."), a noun phrase or single word ("Login.", "The export button.", "42"), or a modal verb with nothing after it |
+| | `unrecognised-behaviour` | potential, medium | no obligation marker or known verb, but the text reads like a clause ("x y z", text in another language, a verb outside the lists): the behaviour may not be stated |
+| | `placeholder` | issue, critical | "TBD", "TBC", "TODO", "???", "to be defined" |
+| | `missing-actor` | issue, high | "Shall log errors", "Send a receipt": no one acts |
+| | `passive-voice` | potential, medium | a passive after the modal with no "by" |
+| | `undefined-reference` | potential, medium | "as described above", "see below", "the latter" (not "the former owner") |
+| Atomicity | `multiple-sentences` | issue, high | more than one sentence ("e.g.", "Mr.", "Dr.", "U.S. users" and a "???" placeholder do not end one) |
+| | `multiple-obligations` | issue, high | more than one of shall, must, should outside the conditions (not one inside a quotation or in what the first reports: "a message stating that the password must ...") |
+| | `joined-response` | potential, medium | several actions joined after the modal ("save the order and send a receipt") |
+| Understandability | `long-sentence` | issue, medium; potential, low | a sentence over 40 words; over 30 |
+| | `too-many-conditions` | issue, medium | more than three conditions |
+| | `nested-conditions` | potential, medium | a condition inside a relative clause of another ("when a note that was saved while offline is opened"); a chain such as "if X while Y" is two conditions, not nested |
+| | `wordy-phrase` | potential, low | "in order to", "due to the fact that" |
+| Consistency | `conflicting-response` | issue, critical | a related requirement with the same actor and conditions that says the opposite ("shall" / "shall not") |
+| | `conflicting-value` | potential, high | a related requirement identical but for its numbers |
+| | `inconsistent-term` | potential, low | a term spelt differently in related requirements ("e-mail", "email"); the spaced form after "to" or a modal verb is a verb ("sign-in" page, "to sign in") and is not counted |
+
+The rules are notation-neutral: they read the requirement cut into its
+conditions (When, While, If, Where, Unless, Once, As soon as ... leading or
+trailing, with or without a comma; a chain such as "if X while Y" is two
+conditions), its main clause and its predicate. The predicate is what follows
+the first **obligation marker**: shall, must, should, will, would, may, can,
+is/are required to, need(s) to, has/have to, and a user story's want(s) to
+("I want to export my orders"). With none, a **stated action** starts it: is,
+are, was, were, has, have, does, do, a known verb in its third-person form
+("The platform stores the order") or after a plural subject ("Users export"),
+any word after a plural subject with more words after it ("Managers approve
+refunds", "The users approve refunds"), or a word between a subject and an
+object ("Each order gets a number"); or a sentence that starts with a bare
+verb ("Send a receipt"). When none is found, the certainty decides: a text
+with no candidate main clause (only conditions, a noun phrase, a single word)
+certainly states no behaviour and fails with a critical `missing-response`;
+a text that still reads like a clause (three words or more, a word after a
+noun-like one and more words after it) gets the potential
+`unrecognised-behaviour` instead, listed with its evidence. That is where "x y
+z" and a requirement in another language land (the markers are English): a
+warning, never a silent 100.
+So "The app should be user-friendly when a user signs in." and "When a user
+signs in, the app shall be user-friendly." score the same, and so do "It
+stores the file." and "It shall store the file.". The weak modals `should` and
+`may`, and a missing condition, are deliberately not penalised: that would
+reward EARS syntax.
+
+### Scoring
+
+- An issue costs its dimension 60 (critical), 30 (high), 16 (medium) or 6
+  (low) points; a potential issue 14 (high), 8 (medium) or 4 (low).
+- The same rule found again in one requirement costs half its penalty the
+  second and third time, and nothing after: at most twice the penalty.
+- No double penalty: when two matches overlap ("be properly saved" is a
+  passive; "properly" is also vague), the more severe is counted and the other
+  is kept with `suppressed_by` and a penalty of 0. Some rules subsume others in
+  the same place (overlapping text, or the same clause or action):
+  `multiple-sentences` over `multiple-obligations`, `and-or` over
+  `mixed-and-or` and `joined-response`, `vague-term`, `unmeasurable`,
+  `unverifiable-outcome` and `placeholder` over `missing-threshold` (one
+  missing threshold, "The response time shall be fast."), `placeholder` over
+  `missing-response` and `unrecognised-behaviour`, `too-many-conditions` over `nested-conditions`,
+  `missing-actor` over `passive-voice`. In "show a small icon and keep the
+  latency acceptable" the two actions are two places, and both count.
+- Dimension score = max(0, 100 - its penalties).
+- Overall score = the weighted mean of the assessed dimensions, rounded half up
+  to one decimal: Σ(weight × score) / Σ(weight). Default weights: ambiguity 25,
+  verifiability 20, completeness 20, atomicity 15, understandability 10,
+  consistency 10. A dimension that is not assessed leaves the denominator; a
+  weight of 0 keeps a dimension in the report but out of the score.
+- A dimension passes when its score is at least `pass_score` (70) and it has
+  no critical issue. A requirement **fails** when it has any critical issue
+  (whatever the weights, even when no weighted dimension is assessed; critical
+  issues are also listed apart, under `critical`), its score is below
+  `pass_score`, or a weighted dimension fails. It is **not assessed** when it
+  has no words (and no placeholder such as "???"), or when no dimension with a
+  weight above 0 is assessed and there is no critical issue.
+
+Consistency is only assessed against related requirements: those derived from
+the same ticket, or, for component requirements, those in the same feature
+file (in `compare`, the rewritten set). A requirement on its own, and text
+given with `--text`, is `not_assessed` for Consistency, with the reason, and
+the dimension leaves the denominator: missing context is never counted as a
+pass. When nothing is found it reads "no conflict detected among N
+requirements".
+
+Each result names `evaluator_version` (earsie's version) and
+`ruleset_version`, which changes whenever a rule, penalty, word list or default
+weight does, so scores from different rulesets are not compared by mistake.
+
+### EARS compliance is reported apart
+
+EARS compliance (the `ears-*` syntax rules and the rules about where EARS is
+weak: `misplaced-clause`, `negative-ubiquitous`, `multiple-triggers`,
+`formula`, `constraint`) is shown under `ears` and never enters the score. The
+quality engine does not use the EARS parser or the declared subjects, so a
+requirement cannot score higher just because it follows EARS: "The platform
+must respond quickly." and "The platform shall respond quickly." get the same
+score, and an undeclared subject makes a requirement non-compliant without
+changing its quality. EARS is a means to good requirements; the score measures
+the requirements.
+
+### Assessing
+
+```console
+$ earsie assess                      # every requirement that is not deprecated
+$ earsie assess PLAT-001 ENG-123     # a requirement, and those derived from a ticket
+$ earsie assess --text "The app must be fast." --json
+```
+
+Each requirement shows its status and score, the six dimension scores (`n/a`
+with the reason when not assessed), each issue with its severity, rule, the
+text it matched and why, `(potential)` for heuristic warnings, and its EARS
+compliance. Exit code 1 means a requirement failed; it is a result, not an
+error.
+
+### Comparing before and after
+
+```console
+$ earsie compare ENG-123             # the ticket's description against its requirements
+$ earsie compare ENG-123 --to ENG-123.1 --to-text "When ..., the app shall ..."
+$ earsie compare --original "Refunds must be quick." --to-text "If a refund ..., then ..."
+```
+
+With a ticket, the original is its stored description without the sections
+earsie publishes (its title when it has none), and the rewrite is the live
+requirements derived from it (`- source: ENG-123 @ <hash>` is the link); a
+deprecated one is left out, with a warning. `--to` and `--to-text` name the
+rewrite instead; they are required with `--original`. A deprecated requirement
+named with `--to` is compared, with a warning (under `warnings` in JSON, on
+stderr otherwise), and each member's `status` is shown. A Markdown description
+is read with each list item and heading as a sentence of its own; a line that
+introduces a list ("Checkout:") stays with its first item.
+
+One rewritten requirement is a one-to-one comparison; several are one-to-many.
+Each keeps its own assessment (`after.requirements`). The set is scored as one
+body by **pooling** its members' issues. Only a true copy collapses: the same
+rule on the same matched text in the same sentence (compared without case or
+extra spaces), as when one sentence is repeated in several requirements; it
+counts once. A conflict between two members, or a term spelt two ways, is also
+one issue. Every other issue counts, each rule's repeats at half its penalty
+as within one requirement: "show the price quickly", "show the tax quickly"
+and "show the total quickly" are three defects. So splitting a requirement
+neither dilutes a defect (as a mean would) nor is punished for itself (as a
+minimum would); the members' mean and minimum are shown too. Before and after
+are compared over the dimensions assessed on both sides
+(`compared_dimensions`); the others are listed with why
+(`excluded_dimensions`): Consistency, for instance, is never assessed for a
+single original.
+
+The report lists **resolved**, **remaining** and **introduced** issues (an
+issue is the same before and after when its rule and matched text are; for
+sentence-level rules, its rule), the EARS compliance on both sides, and
+**structural** warnings: numbers, names (quoted text, ALL-CAPS, CamelCase,
+words with a digit, `/` or `_`, capitalised words inside a sentence), negations
+and conditions the original has and the rewrite lost, original sentences few of
+whose words reappear, and numbers and names only the rewrite has (possibly
+invented). The verdict is `improved`, `unchanged` or `regressed`: regressed
+when the score drops or a critical issue is introduced (even when no dimension
+can be compared), which exits with 1. Deleting the behaviour ("When the user
+submits the order.") introduces a critical `missing-response`.
+Information-loss warnings never change the exit code.
+
+**Whether the rewrite means the same is not assessed**: the report always says
+`"semantic_equivalence": {"status": "not_assessed", ...}`. Detectable
+structural differences are reported; equivalence needs a person.
+
+### Reading the results
+
+- Read the issues, not the number: the score summarises them, with uncalibrated
+  weights.
+- A `potential` issue may be a false positive; review it rather than rewriting
+  to make it go away.
+- `review` says what a person should decide; it is never a suggested rewrite.
+- Do not edit a requirement only to raise its score.
+
+### Limits and known false positives
+
+- The thresholds are a starting point: one high-severity issue leaves its
+  dimension at exactly 70, which still passes with the default `pass_score`;
+  raise `pass_score` for a stricter gate.
+- The word lists are short and shared with `check`: "secure" or "accurate"
+  are not flagged unless added under `[vague_terms]`.
+- English only, and word patterns: `pronoun` on an unambiguous "it";
+  `passive-voice` takes any "by" as an actor; `unmeasurable` on "short" or
+  "high" used without a quantity in mind; `absolute` on a legitimate "never";
+  `joined-response` on words that are both verbs and nouns; `missing-threshold`
+  when the threshold is stated in another requirement or the word is not about
+  a quantity ("the availability of a function").
+- Segmentation is approximate: an actor is only looked for before an
+  obligation marker or stated action, or in a sentence that starts with a bare
+  verb; with no comma after a leading condition, the subject is taken to start
+  at the last "the", "a", "it" ... before the modal verb. A condition clause
+  with its own commas, a "where" that is not a condition, or "if" meaning
+  "whether" can be cut in the wrong place. Stated actions are recognised from
+  word shapes and a short verb list: a verb they miss gives the potential
+  `unrecognised-behaviour`, and a noun phrase that reads like a clause ("Daily
+  backups of all data.") gets it too rather than the critical issue.
+- An inline enumeration ("the following: 1. login 2. logout") reads as several
+  sentences.
+- Consistency only compares related requirements, and only finds a negation or
+  a number that differs between otherwise identical statements, and variant
+  spellings of hyphenated terms. Contradictions worded differently are not
+  found.
+- Information loss is lexical: paraphrases ("five hundred", "exceeds" for
+  "over"), number words and unit changes ("5 seconds" to "5 minutes") are
+  missed or falsely flagged; a ticket title is not compared.
+- A multi-sentence ticket description scores low on Atomicity by design; and
+  sentence-level rules match by rule before and after, so "one long sentence
+  before, another after" reads as remaining.
+- `compare` reads the latest stored ticket; a requirement written from an older
+  version is shown with its `source_state`.
+- `check` and `assess` share some rule names but differ in scope: `check` runs
+  its quality rules only on sentences with "shall", and `assess` on any text.
 
 ## Troubleshooting
 

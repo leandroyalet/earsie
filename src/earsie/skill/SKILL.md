@@ -144,12 +144,54 @@ you, and you never let it stand in for the user's decisions.
    The answer has the new `id` and `file`. Nothing is written when `valid` is
    false.
 6. If the policy needs scenarios, write them (see Gherkin below).
-7. Report: requirements added (ID and sentence), scenarios added, warnings
-   you left and why, open questions, and what `earsie status` still lists.
+7. Measure what the rewrite changed (see Measuring quality below):
+
+   ```sh
+   earsie compare ENG-123 --json
+   ```
+
+8. Report: requirements added (ID and sentence), scenarios added, warnings
+   you left and why, what `earsie compare` found (resolved, remaining and
+   introduced issues, and information-loss warnings), open questions, and
+   what `earsie status` still lists.
 
 For free text with no ticket, do the same without `--source`; the ID then
 comes from the component prefix (`PLAT-004`). If the user wants a ticket for
 it, create one (see Tickets).
+
+## Measuring quality
+
+`earsie assess` scores requirement quality in six dimensions (ambiguity,
+verifiability, completeness, atomicity, understandability, consistency),
+whatever the notation; EARS compliance is reported apart, under `ears`, and
+never raises the score. `earsie compare` measures what a rewrite changed:
+
+```sh
+earsie assess ENG-123 --json             # the requirements derived from a ticket
+earsie assess --text "<sentence>" --json
+earsie compare ENG-123 --json            # the ticket's description against them
+earsie compare --original "<text>" --to-text "<sentence>" --json
+```
+
+- Report `issues.resolved`, `issues.remaining` and `issues.introduced` (with
+  the requirement IDs in `members`), the `verdict` and the score `delta`, and
+  every `structural.information_loss` warning: a number, name, negation or
+  condition of the original that no requirement kept. Ask the user whether
+  each lost item matters; add it only if they agree.
+- Relay every entry of `warnings` (for instance a deprecated requirement named
+  with `--to`, or one left out of a ticket's set).
+- Never claim the rewrite means the same as the original:
+  `semantic_equivalence` is always `not_assessed`. Say what the user should
+  read for themselves.
+- Say so when an issue's `kind` is `potential`: it is a heuristic and may be
+  a false positive.
+- Never edit a requirement only to raise its score, and never invent a
+  number, name or threshold to resolve an issue; the `review` field says what
+  a person should decide. Ask the user.
+- The score is a heuristic with uncalibrated weights; report the issues, not
+  just the number.
+- Exit code 1 from `assess` (a requirement fails) or `compare` (the rewrite
+  regressed) is a result, not an error: there is no `error` object.
 
 ## EARS
 
@@ -294,6 +336,8 @@ propose the wording to the user first and edit it only once they agree. A
 earsie check                     # everything; exit code 1 on any error
 earsie check ENG-123.1           # one requirement and its scenarios
 earsie check ENG-123             # a ticket: its requirements, scenarios and policy
+earsie assess ENG-123            # quality scores of a ticket's requirements
+earsie compare ENG-123           # the ticket's description against its requirements
 earsie list --by pattern         # or component, feature, status, source
 earsie trace ENG-123 --json      # ticket, requirements, scenarios, drift
 earsie ticket show ENG-123       # the stored ticket, description included
@@ -335,5 +379,6 @@ object on stdout, and nothing else there:
   table or diagram in the requirement's notes, or a recorded constraint);
   do not force the requirement into a longer EARS sentence.
 
-Exit codes: 0 done, 1 findings or a refusal, 2 a wrong request, no
-workspace or a broken one, 3 the tracker or the network.
+Exit codes: 0 done, 1 findings, a failing assessment, a regressed comparison
+or a refusal, 2 a wrong request, no workspace or a broken one, 3 the tracker
+or the network.

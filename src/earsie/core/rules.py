@@ -50,7 +50,9 @@ CONFIGURABLE_RULES = (
 
 MAX_CONDITIONS = 3  # past three, an EARS sentence becomes unwieldy
 
-_ABBREVIATIONS = frozenset("e.g i.e etc approx vs cf incl no nr min max".split())
+_ABBREVIATIONS = frozenset(
+    "e.g i.e etc approx vs cf incl no nr min max mr mrs ms dr prof st jr sr".split()
+)
 
 VAGUE_TERMS = (
     "fast", "easy", "easily", "user-friendly", "simple", "efficient", "efficiently",
@@ -134,15 +136,80 @@ _CONSTRAINT = re.compile(
 )
 
 
-def _joined(response: str) -> re.Match[str] | None:
-    for m in _JOINED.finditer(response):
-        if m.group(1).lower() not in _NOUN_OR_VERB or _OBJECT_START.match(response, m.end()):
-            return m
-    return None
+Span = tuple[int, int, str]  # (start, end, the text between them)
 
 
-def _found(pattern: re.Pattern[str], text: str) -> list[str]:
-    return list(dict.fromkeys(m.group(0).lower() for m in pattern.finditer(text)))
+def _spans(pattern: re.Pattern[str], text: str) -> list[Span]:
+    return [(m.start(), m.end(), m.group(0)) for m in pattern.finditer(text)]
+
+
+# Detectors: where a word-level rule matches, as spans of the text given. They are
+# shared by the rules below and by core/quality.py; guards that need the whole
+# requirement (a digit anywhere, the EARS response) stay with the caller.
+
+
+def vague(text: str, extra: Iterable[str] = (), ignore: Iterable[str] = ()) -> list[Span]:
+    skip = {t.lower() for t in ignore}
+    terms = [t for t in (*VAGUE_TERMS, *extra) if t.lower() not in skip]
+    return _spans(_terms(terms), text) if terms else []
+
+
+def unmeasurable(text: str) -> list[Span]:
+    return _spans(_UNMEASURABLE, text)
+
+
+def escapes(text: str) -> list[Span]:
+    return _spans(_ESCAPE, text)
+
+
+def pronouns(text: str) -> list[Span]:
+    return _spans(_PRONOUN, text)
+
+
+def and_or(text: str) -> list[Span]:
+    return _spans(_AND_OR, text)
+
+
+def passive(text: str) -> list[Span]:
+    """The first passive construction, when no 'by' (an actor) follows it."""
+    m = _PASSIVE.search(text)
+    if m and not _BY.search(text[m.end() :]):
+        return [(m.start(), m.end(), m.group(0))]
+    return []
+
+
+def joined(text: str) -> list[Span]:
+    """Actions joined by 'and', 'or', 'then' or a comma. Words that are as often
+    nouns as verbs count only when an object follows them."""
+    return [
+        (m.start(), m.end(), m.group(0))
+        for m in _JOINED.finditer(text)
+        if m.group(1).lower() not in _NOUN_OR_VERB or _OBJECT_START.match(text, m.end())
+    ]
+
+
+def sentence_spans(text: str) -> list[Span]:
+    """The sentences of a text; abbreviations such as 'e.g.' do not end one."""
+    out: list[Span] = []
+    start = len(text) - len(text.lstrip())
+    for m in _SENTENCE_END.finditer(text):
+        if m.group(1).lower() in _ABBREVIATIONS or m.group(0).rstrip().endswith("???"):
+            continue  # "e.g.", "Mr.", and "???" (a placeholder) end no sentence
+        out.append((start, m.end(2), text[start : m.end(2)]))
+        start = m.end()
+    end = len(text.rstrip())
+    if start < end:
+        out.append((start, end, text[start:end]))
+    return out
+
+
+def condition_joins(body: str) -> list[Span]:
+    """The commas, 'and's and 'or's that join conditions in a clause body."""
+    return _spans(_CONDITION_JOIN, body)
+
+
+def _distinct(spans: list[Span]) -> list[str]:
+    return list(dict.fromkeys(f.lower() for _, _, f in spans))
 
 
 def _quote(words: list[str]) -> str:
@@ -159,29 +226,27 @@ def quality(
 
     sentence, response = p.text, p.response or ""
 
-    ignore = {t.lower() for t in vague_ignore}
-    vague_list = [t for t in (*VAGUE_TERMS, *vague_extra) if t.lower() not in ignore]
-    if vague_list and (vague := _found(_terms(vague_list), sentence)):
-        warn("vague-term", f"Vague wording: {_quote(vague)}. State something that can be tested.")
+    if terms := _distinct(vague(sentence, vague_extra, vague_ignore)):
+        warn("vague-term", f"Vague wording: {_quote(terms)}. State something that can be tested.")
 
     if len(_SHALL.findall(sentence)) > 1:
         warn("multiple-shall", "More than one 'shall'; write one requirement per sentence.")
 
-    if _AND_OR.search(sentence):
+    if and_or(sentence):
         warn("joined-response", "'and/or' is ambiguous; write separate requirements.")
-    elif m := _joined(response):
+    elif actions := joined(response):
         warn(
             "joined-response",
-            f"The response seems to join several actions ('{m.group(0).strip()}'); "
+            f"The response seems to join several actions ('{actions[0][2].strip()}'); "
             "consider one requirement per action.",
             "low",
         )
 
-    if not re.search(r"\d", sentence) and (words := _found(_UNMEASURABLE, sentence)):
+    if not re.search(r"\d", sentence) and (words := _distinct(unmeasurable(sentence))):
         warn("unmeasurable", f"No measurable quantity for {_quote(words)}; give a number and unit.")
 
-    if escapes := _found(_ESCAPE, sentence):
-        warn("escape-clause", f"Escape clause {_quote(escapes)} makes the requirement optional.")
+    if phrases := _distinct(escapes(sentence)):
+        warn("escape-clause", f"Escape clause {_quote(phrases)} makes the requirement optional.")
 
     if p.pattern == UBIQUITOUS and response.lower().startswith("not "):
         warn(
@@ -190,13 +255,13 @@ def quality(
             "requirement states the intent more testably.",
         )
 
-    if pronouns := _found(_PRONOUN, response):
-        warn("pronoun", f"Pronoun {_quote(pronouns)} in the response; name what it refers to.")
+    if words := _distinct(pronouns(response)):
+        warn("pronoun", f"Pronoun {_quote(words)} in the response; name what it refers to.")
 
-    if (m := _PASSIVE.search(response)) and not _BY.search(response[m.end() :]):
+    if found := passive(response):
         warn(
             "passive-voice",
-            f"Possible passive voice with no actor ('{m.group(0)}'); say who or what acts.",
+            f"Possible passive voice with no actor ('{found[0][2]}'); say who or what acts.",
             "low",
         )
 
@@ -229,13 +294,12 @@ def quality(
 
 
 def _sentences(text: str) -> int:
-    ends = [m for m in _SENTENCE_END.finditer(text) if m.group(1).lower() not in _ABBREVIATIONS]
-    return len(ends) + 1
+    return max(1, len(sentence_spans(text)))
 
 
 def conditions(p: Parsed) -> int:
     """How many conditions the clauses join, counting 'and', 'or' and commas."""
-    return sum(1 + len(_CONDITION_JOIN.findall(body)) for _, body in p.clauses)
+    return sum(1 + len(condition_joins(body)) for _, body in p.clauses)
 
 
 def _limits(p: Parsed, warn) -> None:

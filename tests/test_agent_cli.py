@@ -70,6 +70,13 @@ JSON_COMMANDS = [
     ["scenario", "add", "--text", "@LOC-1.1\nScenario: S\n  Given a\n  When b\n  Then c\n"],
     ["scenario", "add", "--text", "Scenario: Untagged\n  Then c\n"],
     ["scenario", "edit", "requirements/billing-app/refunds.feature", "S", "--text", "x"],
+    ["assess"],
+    ["assess", "LOC-1.1"],
+    ["assess", "--text", SENTENCE],
+    ["assess", "NOPE-9"],
+    ["compare", "LOC-1"],
+    ["compare", "--original", "x must be fast", "--to-text", SENTENCE],
+    ["compare", "LOC-99"],
 ]
 
 

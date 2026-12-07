@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core import policy as pol
+from ..core import quality
 from ..core.model import ERROR, OFF, WARNING
 from ..core.rules import CONFIGURABLE_RULES
 from .files import repo_lock, write_text_atomic
@@ -60,6 +61,9 @@ class Config:
     policy_rules: tuple[pol.PolicyRule, ...] = ()
     default_policy: str = pol.DEFAULT
     ticket_policies: dict[str, str] = field(default_factory=dict)
+    quality_weights: dict[str, int] = field(default_factory=lambda: dict(quality.DEFAULT_WEIGHTS))
+    quality_pass_score: int = quality.DEFAULT_PASS_SCORE
+    quality_disabled: tuple[str, ...] = ()
     format: int = 1
     scope: str = "project"  # "user" or "project"; see storage/workspace.py
     workspace: str | None = None  # a user workspace's name
@@ -260,6 +264,7 @@ def parse(root: Path, text: str) -> Config:
     policies, rules, default, overrides = _policies(data, path)
 
     vague = _table(data.get("vague_terms", {}), f"{path}: [vague_terms]")
+    weights, pass_score, disabled = _quality(data, path)
     return Config(
         root=root,
         product=name.strip(),
@@ -276,8 +281,55 @@ def parse(root: Path, text: str) -> Config:
         policy_rules=rules,
         default_policy=default,
         ticket_policies=overrides,
+        quality_weights=weights,
+        quality_pass_score=pass_score,
+        quality_disabled=disabled,
         format=version,
     )
+
+
+def _hint(name: str, known) -> str:
+    near = difflib.get_close_matches(name, list(known), n=1)
+    return f"; did you mean '{near[0]}'?" if near else ""
+
+
+def _whole(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _quality(data: dict, path: Path) -> tuple[dict[str, int], int, tuple[str, ...]]:
+    """[quality]: how 'earsie assess' and 'earsie compare' score requirements."""
+    table = _table(data.get("quality", {}), f"{path}: [quality]")
+    for key in table:
+        if key not in ("weights", "pass_score", "disable"):
+            raise ConfigError(
+                f"{path}: [quality] unknown key '{key}'"
+                f"{_hint(key, ('weights', 'pass_score', 'disable'))}"
+            )
+    weights = dict(quality.DEFAULT_WEIGHTS)
+    for name, value in _table(table.get("weights", {}), f"{path}: [quality.weights]").items():
+        if name not in quality.DIMENSIONS:
+            raise ConfigError(
+                f"{path}: [quality.weights] unknown dimension '{name}'"
+                f"{_hint(name, quality.DIMENSIONS)} The dimensions are: "
+                f"{', '.join(quality.DIMENSIONS)}"
+            )
+        if not _whole(value) or value < 0:
+            raise ConfigError(f"{path}: [quality.weights] {name} must be a whole number, 0 or more")
+        weights[name] = value
+    if not any(weights.values()):
+        raise ConfigError(f"{path}: [quality.weights] at least one weight must be above 0")
+    pass_score = table.get("pass_score", quality.DEFAULT_PASS_SCORE)
+    if not _whole(pass_score) or not 0 <= pass_score <= 100:
+        raise ConfigError(f"{path}: [quality] pass_score must be a whole number from 0 to 100")
+    disabled = _strings(table.get("disable", []), f"{path}: [quality] disable")
+    for rule in disabled:
+        if rule not in quality.RULES:
+            raise ConfigError(
+                f"{path}: [quality] disable: unknown quality rule '{rule}'"
+                f"{_hint(rule, quality.RULES)} EARS rules are not part of the quality score"
+            )
+    return weights, pass_score, tuple(dict.fromkeys(disabled))
 
 
 def _policies(data: dict, path: Path):
@@ -454,6 +506,15 @@ def render(name: str, sources_dir: str, components: list[Component]) -> str:
         "# Words added to, or removed from, the built-in vague-term list.",
         "extra = []",
         "ignore = []",
+        "",
+        "# How 'earsie assess' and 'earsie compare' score requirement quality (see the",
+        "# README). The weights are relative and need not add up to 100; 0 leaves a",
+        "# dimension out of the score. `disable` lists quality rules to skip.",
+        "# [quality]",
+        f"# pass_score = {quality.DEFAULT_PASS_SCORE}",
+        "# disable = []",
+        "# [quality.weights]",
+        *(f"# {d} = {w}" for d, w in quality.DEFAULT_WEIGHTS.items()),
         "",
     ]
     return "\n".join(lines)
