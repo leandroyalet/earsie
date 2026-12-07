@@ -168,18 +168,36 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
 - [ ] Calibrate penalties, weights and thresholds against requirements people
       have rated (the model is an uncalibrated heuristic)
 
-## Not yet verified against the real services
+## Verified against the real services (2026-12-07)
 
-The fakes encode what the adapters send and expect. Each item needs one real run.
+The fakes encode what the adapters send and expect. Each item needed one real
+run; they were run with earsie 0.6.0 on a real Linear team and a private GitHub
+repository, with throwaway issues.
 
-- [ ] Linear: fetch with a real key (field names, `children`, `parent`, `project`)
-- [ ] Linear: `projects`, `ticket create` (team lookup, labels), `ticket link`, `publish`;
-      whether Linear reformats the published Markdown on save
-- [ ] Linear: the GraphQL error code for rate limits (assumed `RATELIMITED`)
-- [ ] GitHub: the GraphQL fields `issueType`, `parent`, `subIssues` and the
-      `addSubIssue(replaceParent:)` mutation on github.com
+- [x] Linear: fetch with a real key: title, state, labels, `children` and `parent`
+      as the adapter reads them. Still unseen: `project` filled in (no issue was
+      in a Linear project)
+- [x] Linear: `projects` (teams), `ticket create` with team lookup, a label and a
+      parent, `ticket link`, `publish`
+- [x] Linear reformats Markdown on save: `-` bullets become `*`, and a published
+      list of ten or more requirements has its numbers right-aligned (" 1." ...
+      "21."). `publish` then showed the whole section as a change on every run.
+      Fixed: the comparison ignores a numbered item's indentation and reads
+      "1\." as "1."; alignment alone no longer warns
+      [test_linear::test_publish_after_linear_*_has_nothing_more_to_write]
+- [x] Linear: rate limits are HTTP 429 with the GraphQL code `RATELIMITED`
+      (Linear's API documentation, "Rate limiting"); the adapter checks both
+- [x] GitHub: `issueType`, `parent`, `subIssues` and `addSubIssue(replaceParent:)`
+      on github.com, confirmed apart with `gh api`. `issueType` is null on a
+      personal repository (issue types belong to organisations)
 - [ ] GitHub: `publish` round trip (the body is stored as sent)
-- [ ] The skill, end to end, in a Claude Code session on a real ticket
+- [x] The skill, end to end, in a Claude Code session on a real ticket: fetch,
+      status, check, new, scenario add, compare; approve and publish by the user
+- [ ] `earsie init` asks for the snapshot directory with no terminal to answer,
+      and aborts instead of taking its default
+- [ ] `compare` reads a fenced code block in a ticket description as prose: an
+      example in the ticket floods `information_loss` (one "entity" made of the
+      whole block) and gives the original issues it does not have
 
 ## Known limits, not planned for this version
 

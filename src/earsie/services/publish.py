@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import re
 from dataclasses import dataclass, field
 
 from .. import providers
@@ -53,6 +54,21 @@ class Plan:
 
 def _normal(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").strip().split("\n"))
+
+
+_ITEM = re.compile(r"^\s*(\d+)(\\?)[.)][ \t]+")
+
+
+def _aligned(text: str) -> str:
+    """As _normal, and a numbered item's indentation ignored: Linear right-aligns
+    the numbers of a long list (" 1." ... "10."), which is the same list."""
+    return "\n".join(_ITEM.sub(r"\1\2. ", line) for line in _normal(text).split("\n"))
+
+
+def _same_items(text: str) -> str:
+    """As _aligned, and "1\\." read as "1.": a tracker that escapes the numbers of
+    a published list would otherwise be asked to take it again on every publish."""
+    return "\n".join(_ITEM.sub(r"\1. ", line) for line in _normal(text).split("\n"))
 
 
 def plan(cfg: Config, ref: str, allow_incomplete: bool = False) -> Plan:
@@ -122,7 +138,7 @@ def plan(cfg: Config, ref: str, allow_incomplete: bool = False) -> Plan:
         fresh,
         new,
         diff,
-        unchanged=bool(writes) and _normal(new) == _normal(current),
+        unchanged=bool(writes) and _same_items(new) == _same_items(current),
         blocked=blocked,
         requirements=[e.id for e in ex.approved],
         scenarios=len(ex.sections) > 1,
@@ -140,7 +156,7 @@ def apply(cfg: Config, p: Plan) -> tuple[Ticket, list[str]]:
     ticket_service.store_all(cfg, [after])
 
     warnings = []
-    if _normal(sections.managed_text(after.description)) != _normal(
+    if _aligned(sections.managed_text(after.description)) != _aligned(
         sections.managed_text(p.description)
     ):
         warnings.append(

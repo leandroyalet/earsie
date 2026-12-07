@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -146,6 +147,30 @@ def test_publish_warns_when_linear_reformats_the_section(linear):
     assert r.exit_code == 0
     assert "changed the formatting of the published sections" in r.output
     assert "rest of the description" not in r.output
+
+
+def test_publish_after_linear_aligns_the_numbers_has_nothing_more_to_write(linear):
+    # Linear saves a list of ten or more items with its numbers right-aligned (" 1." ... "10.").
+    approved_requirement(linear)
+    linear.on_update = lambda text: re.sub(r"(?m)^(\d)\. ", r" \1. ", text)
+    r = publish_yes("ENG-12")
+    assert r.exit_code == 0, r.output
+    assert " 1. If a refund" in linear.issues["ENG-12"]["description"]
+    assert "changed the formatting" not in r.output  # the same list, in valid Markdown
+    r = run("publish", "ENG-12")
+    assert r.exit_code == 0, r.output
+    assert "already shows these requirements" in r.output
+    assert len(linear.mutations()) == 1
+
+
+def test_publish_after_linear_escapes_the_numbers_has_nothing_more_to_write(linear):
+    approved_requirement(linear)
+    linear.on_update = lambda text: text.replace("1. ", "1\\. ")
+    publish_yes("ENG-12")
+    r = run("publish", "ENG-12", "--json")
+    data = json.loads(r.output)
+    assert data["unchanged"] is True and data["plan"] is None, data
+    assert len(linear.mutations()) == 1
 
 
 def test_publish_json(linear):
