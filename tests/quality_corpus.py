@@ -1,0 +1,208 @@
+"""Measure the quality rules against a labelled corpus: precision and recall per rule.
+
+The corpus, tests/corpus/quality.toml, holds requirement texts, each labelled
+with the rules that truly apply to it (see its header for how the labels were
+made). Each text is assessed with the default settings; a rule counts once per
+text, whether it matched once or more, and whether its match is suppressed in
+the score or not (that is about scoring, not detection).
+
+    uv run python -m tests.quality_corpus            # print the report
+    uv run python -m tests.quality_corpus --write    # rewrite tests/corpus/REPORT.md
+
+A test fails when REPORT.md is not what the rules give today, so a change to a
+rule shows its measured effect in the same commit.
+"""
+
+from __future__ import annotations
+
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from earsie.core.quality import ISSUE, RULES, RULESET_VERSION, assess
+
+CORPUS = Path(__file__).parent / "corpus" / "quality.toml"
+REPORT = CORPUS.with_name("REPORT.md")
+SOURCES = {"written": "written for the corpus", "earsie": "earsie's own requirements"}
+CONSISTENCY = {r for r, v in RULES.items() if v.dimension == "consistency"}
+
+
+class CorpusError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    source: str
+    text: str
+    expect: frozenset[str]
+    related: tuple[str, ...] = ()
+    disputed: frozenset[str] = frozenset()  # rules the labellers disagreed on
+    note: str = ""
+
+
+def parse(text: str) -> list[Case]:
+    cases: list[Case] = []
+    seen: set[str] = set()
+    for n, raw in enumerate(tomllib.loads(text).get("case", []), 1):
+        id_ = raw.get("id") or f"case {n}"
+        where = f"{id_}:"
+        if id_ in seen:
+            raise CorpusError(f"duplicate id '{id_}'")
+        seen.add(id_)
+        if not raw.get("text", "").strip():
+            raise CorpusError(f"{where} needs text")
+        if raw.get("source") not in SOURCES:
+            raise CorpusError(f"{where} source must be one of {', '.join(SOURCES)}")
+        for key in ("expect", "disputed"):
+            for rule in raw.get(key, []):
+                if rule not in RULES:
+                    raise CorpusError(f"{where} unknown rule '{rule}' in {key}")
+        expect = frozenset(raw.get("expect", []))
+        related = tuple(raw.get("related", []))
+        if expect & CONSISTENCY and not related:
+            raise CorpusError(f"{where} a consistency label needs related texts")
+        cases.append(
+            Case(
+                id_,
+                raw["source"],
+                raw["text"],
+                expect,
+                related,
+                frozenset(raw.get("disputed", [])),
+                raw.get("note", ""),
+            )  # fmt: skip
+        )
+    return cases
+
+
+def load(path: Path = CORPUS) -> list[Case]:
+    return parse(path.read_text(encoding="utf-8"))
+
+
+def findings(case: Case) -> dict[str, str]:
+    """Each rule found in the case's text, with the evidence of its first match."""
+    related = [(f"related {n}", t) for n, t in enumerate(case.related, 1)]
+    found: dict[str, str] = {}
+    for issue in assess(case.text, related=related).issues:
+        found.setdefault(issue.rule, issue.evidence)
+    return found
+
+
+@dataclass
+class Tally:
+    tp: list[tuple[str, str]] = field(default_factory=list)  # (case id, evidence)
+    fp: list[tuple[str, str]] = field(default_factory=list)
+    fn: list[str] = field(default_factory=list)  # case ids
+
+
+def tally(cases: list[Case], found: dict[str, dict[str, str]]) -> dict[str, Tally]:
+    result = {rule: Tally() for rule in RULES}
+    for c in cases:
+        mine = found.get(c.id, {})
+        for rule, t in result.items():
+            if rule in mine:
+                (t.tp if rule in c.expect else t.fp).append((c.id, mine[rule]))
+            elif rule in c.expect:
+                t.fn.append(c.id)
+    return result
+
+
+def ratio(n: int, d: int) -> str:
+    return f"{n / d:.2f}" if d else "—"
+
+
+def _row(label: str, tp: int, fp: int, fn: int) -> str:
+    return f"| {label} | {tp} | {fp} | {fn} | {ratio(tp, tp + fp)} | {ratio(tp, tp + fn)} |"
+
+
+def _sum(tallies, cases=None) -> tuple[int, int, int]:
+    keep = None if cases is None else {c.id for c in cases}
+
+    def n(items):
+        ids = (i[0] if isinstance(i, tuple) else i for i in items)
+        return sum(1 for id_ in ids if keep is None or id_ in keep)
+
+    return (sum(n(t.tp) for t in tallies), sum(n(t.fp) for t in tallies),
+            sum(n(t.fn) for t in tallies))  # fmt: skip
+
+
+def report(cases: list[Case]) -> str:
+    found = {c.id: findings(c) for c in cases}
+    t = tally(cases, found)
+    labels = sum(len(c.expect) for c in cases)
+    disputed = sum(len(c.disputed) for c in cases)
+    by_source = ", ".join(
+        f"{sum(c.source == s for c in cases)} {what}" for s, what in SOURCES.items()
+    )
+    lines = [
+        "# The quality rules measured against a labelled corpus",
+        "",
+        "Generated by `uv run python -m tests.quality_corpus --write` from",
+        "`tests/corpus/quality.toml`; do not edit it by hand. A test fails when it is",
+        "out of date, so every change to a rule shows its measured effect here.",
+        "",
+        f"Ruleset version {RULESET_VERSION}. Corpus: {len(cases)} texts ({by_source}), "
+        f"{sum(bool(c.related) for c in cases)} with related texts, "
+        f"{sum(not c.expect for c in cases)} with no defect. "
+        f"{labels} labels; {disputed} label decisions were disputed between the two "
+        "labellers and settled (`disputed` in the corpus).",
+        "",
+        "A rule counts once per text: found or not, labelled or not. Precision is the",
+        "share of a rule's findings that were labelled; recall, the share of its labels",
+        "that were found. The corpus is not a random sample of real requirements (most",
+        "texts were written to exercise the rules), so the figures describe the rules on",
+        "this corpus, not their rates in the field.",
+        "",
+        "## By rule",
+        "",
+        "| Rule | Dimension | Kind | Labelled | Found | TP | FP | FN | Precision | Recall "
+        "| Disputed |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for rule, v in RULES.items():
+        r = t[rule]
+        tp, fp, fn = len(r.tp), len(r.fp), len(r.fn)
+        lines.append(
+            f"| `{rule}` | {v.dimension} | {v.kind} | {tp + fn} | {tp + fp} | {tp} | {fp} "
+            f"| {fn} | {ratio(tp, tp + fp)} | {ratio(tp, tp + fn)} "
+            f"| {sum(rule in c.disputed for c in cases)} |"
+        )
+    issues = [t[r] for r, v in RULES.items() if v.kind == ISSUE]
+    potential = [t[r] for r, v in RULES.items() if v.kind != ISSUE]
+    lines += [
+        "",
+        "## Totals",
+        "",
+        "| | TP | FP | FN | Precision | Recall |",
+        "|---|---:|---:|---:|---:|---:|",
+        _row("Issues", *_sum(issues)),
+        _row("Potential issues", *_sum(potential)),
+        _row("All rules", *_sum(t.values())),
+    ]
+    for s, what in SOURCES.items():
+        lines.append(_row(f"All rules, {what}", *_sum(t.values(), [c for c in cases
+                                                                  if c.source == s])))  # fmt: skip
+    lines += ["", "## False positives: found, not labelled", ""]
+    fps = [f'- `{rule}` {id_}: "{ev}"' for rule, r in t.items() for id_, ev in r.fp]
+    lines += fps or ["None."]
+    lines += ["", "## False negatives: labelled, not found", ""]
+    fns = [f"- `{rule}`: {', '.join(r.fn)}" for rule, r in t.items() if r.fn]
+    lines += fns or ["None."]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    text = report(load())
+    if "--write" in argv:
+        REPORT.write_text(text, encoding="utf-8")
+        print(f"wrote {REPORT}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

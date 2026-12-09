@@ -165,8 +165,20 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
       potential `unrecognised-behaviour`; plural subjects with no determiner
       ("Managers approve refunds") are stated actions; realistic prose has no
       critical issue [test_quality_review2]
+- [x] Precision and recall per rule, measured against a labelled corpus of 262
+      texts (213 written from the rule definitions, 49 of earsie's own), labelled
+      blind by two models; tests/corpus/REPORT.md, kept up to date by a test
+      [test_quality_corpus]
+- [ ] Act on the first measurement (REPORT.md): imperatives with a verb outside
+      the list ("Reboot the node if ...", "Log in with SSO") get a false critical
+      `missing-response` instead of `missing-actor`; quoted text still triggers
+      `escape-clause` and `multiple-sentences`; `vague-term` ignores a definition
+      in the text ("fast, meaning within 1.5 seconds"); "specified in section 4.2"
+      is not an `undefined-reference`; `joined-response` recall 0.35,
+      `nested-conditions` 0.33
 - [ ] Calibrate penalties, weights and thresholds against requirements people
-      have rated (the model is an uncalibrated heuristic)
+      have rated (the model is an uncalibrated heuristic); the corpus labels
+      presence only, not severity
 
 ## Verified against the real services (2026-12-07)
 

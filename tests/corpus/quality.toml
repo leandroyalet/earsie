@@ -1,0 +1,1632 @@
+# Requirement texts labelled with the quality rules that truly apply to them.
+# tests/quality_corpus.py measures each rule's precision and recall against it,
+# and writes tests/corpus/REPORT.md.
+#
+# How the labels were made, blind to the engine:
+# - Texts: "written" ones were written for this corpus, from the rule definitions
+#   only, by a model that did not see earsie's code, documentation or output;
+#   "earsie" ones are earsie's own requirements (requirements/), as stored.
+# - Labels: two models labelled every text independently against the same rule
+#   definitions (written intent, not detection methods), without seeing earsie's
+#   output or each other's labels. `expect` holds the labels they agreed on, and
+#   for each rule they disagreed on (`disputed`) the decision taken, with the
+#   reason in `note`. All labels were settled before the engine was first run on
+#   the corpus.
+# - A label is a rule that a careful reviewer would agree applies to the text
+#   (presence, not count). Consistency rules are judged against `related` only.
+#
+# Changing a label after seeing the engine's output needs a reason in `note`;
+# never change a label only to make a rule look better.
+
+[[case]]
+id = "CHK-001"
+source = "earsie"
+text = "If an If clause is not followed by then and the subject, then the checker shall report an ears-if-then error."
+expect = []
+
+[[case]]
+id = "CHK-004"
+source = "earsie"
+text = "If a requirement sentence has no modal verb or uses a modal verb other than the EARS one, then the checker shall report an ears-no-shall error."
+expect = []
+
+[[case]]
+id = "CHK-005"
+source = "earsie"
+text = "If the text before the modal verb does not end with a declared subject phrase, then the checker shall report an ears-subject error."
+expect = []
+
+[[case]]
+id = "CHK-006"
+source = "earsie"
+text = "If the clauses of a requirement are not in the EARS clause order, then the checker shall report an ears-clause-order error."
+expect = []
+
+[[case]]
+id = "LOC-3.1"
+source = "earsie"
+text = "If a scenario has no Then step, then the Gherkin checker shall report a gherkin-no-then error."
+expect = []
+
+[[case]]
+id = "LOC-3.2"
+source = "earsie"
+text = "If a scenario tag names a requirement ID that does not exist in the repo, then the Gherkin checker shall report a gherkin-unknown-requirement error."
+expect = []
+
+[[case]]
+id = "LOC-3.3"
+source = "earsie"
+text = "While a scenario has the draft tag, the Gherkin checker shall exclude the scenario from requirement coverage."
+expect = []
+
+[[case]]
+id = "LOC-2.1"
+source = "earsie"
+text = "When more than one policy rule matches a ticket, the policy engine shall apply the first matching rule in earsie.toml."
+expect = []
+
+[[case]]
+id = "LOC-2.2"
+source = "earsie"
+text = "Where earsie.toml sets a policy for a ticket key, the policy engine shall apply that policy instead of the policy rules."
+expect = []
+
+[[case]]
+id = "LOC-2.3"
+source = "earsie"
+text = "If no policy rule matches a ticket, then the policy engine shall apply the default policy."
+expect = []
+
+[[case]]
+id = "LOC-2.4"
+source = "earsie"
+text = "While the policy of a ticket requires EARS requirements and no requirement derived from the ticket is approved, the policy engine shall report a policy-ears-missing finding."
+expect = []
+
+[[case]]
+id = "LOC-2.5"
+source = "earsie"
+text = "The policy engine shall evaluate the policy of each ticket separately from the policy of the parent ticket."
+expect = []
+
+[[case]]
+id = "CHK-002"
+source = "earsie"
+text = "The checker shall report each quality finding with the severity that earsie.toml configures for the rule of that finding."
+expect = []
+
+[[case]]
+id = "CHK-003"
+source = "earsie"
+text = "Where a quality rule is set to off in earsie.toml, the checker shall omit the findings of that rule."
+expect = []
+
+[[case]]
+id = "LOC-3.4"
+source = "earsie"
+text = "When the user approves a feature file, the CLI shall remove the draft tag from each scenario of the file that has no errors."
+expect = []
+
+[[case]]
+id = "LOC-3.5"
+source = "earsie"
+text = "If a scenario of a feature file has errors, then the CLI shall keep the draft tag of that scenario."
+expect = []
+
+[[case]]
+id = "CLI-001"
+source = "earsie"
+text = "The CLI shall write each new requirement with the status draft."
+expect = []
+
+[[case]]
+id = "CLI-002"
+source = "earsie"
+text = "If a new requirement has an error, then the CLI shall leave the requirement files unchanged."
+expect = []
+
+[[case]]
+id = "CLI-003"
+source = "earsie"
+text = "When the CLI allocates a requirement ID, the CLI shall use a number greater than every number allocated before for the same key."
+expect = []
+
+[[case]]
+id = "CLI-004"
+source = "earsie"
+text = "When a check finds at least one error, the CLI shall exit with status 1."
+expect = []
+
+[[case]]
+id = "CLI-005"
+source = "earsie"
+text = "If a tracker reports an error, then the CLI shall exit with status 3."
+expect = []
+
+[[case]]
+id = "LOC-3.6"
+source = "earsie"
+text = "Where the policy of a ticket sets gherkin to none, earsie shall publish the approved requirements of the ticket without scenarios."
+expect = []
+
+[[case]]
+id = "LOC-2.6"
+source = "earsie"
+text = "When a command to create a ticket in Linear or GitHub lacks the --yes option, the CLI shall show the ticket without sending the ticket to the tracker."
+expect = []
+
+[[case]]
+id = "LOC-6.4"
+source = "earsie"
+text = "When the user runs doctor, the CLI shall report the state of the skill, the requirements repo and the tracker credentials without changing any file."
+expect = []
+
+[[case]]
+id = "LOC-6.5"
+source = "earsie"
+text = "If a doctor check fails, then the CLI shall exit with status 1."
+expect = []
+
+[[case]]
+id = "LOC-6.6"
+source = "earsie"
+text = "The CLI shall never print a tracker credential."
+expect = ["absolute"]
+
+[[case]]
+id = "LOC-6.1"
+source = "earsie"
+text = "When the user runs install and the installed skill matches the packaged skill, the installer shall leave the skill file unchanged."
+expect = []
+
+[[case]]
+id = "LOC-6.2"
+source = "earsie"
+text = "When the user runs install and the installed skill was written by an earlier version of earsie, the installer shall replace the skill file with the packaged skill."
+expect = []
+
+[[case]]
+id = "LOC-6.3"
+source = "earsie"
+text = "If the user edited the installed skill file, then the installer shall keep the edited file unless the user passes the --force option."
+expect = []
+
+[[case]]
+id = "LOC-5.6"
+source = "earsie"
+text = "The ticket store shall keep tracker credentials out of every file that earsie writes."
+expect = []
+
+[[case]]
+id = "TKT-001"
+source = "earsie"
+text = "When an imported ticket differs from its stored snapshot, the ticket store shall keep the previous snapshot beside the new one."
+expect = []
+
+[[case]]
+id = "TKT-002"
+source = "earsie"
+text = "The ticket store shall exclude the managed sections from the content hash of a ticket."
+expect = []
+
+[[case]]
+id = "TKT-003"
+source = "earsie"
+text = "The ticket store shall read the ticket files that earlier versions of earsie wrote."
+expect = []
+
+[[case]]
+id = "TKT-004"
+source = "earsie"
+text = "While a heading is inside a fenced code block, the ticket store shall treat the heading as ordinary text."
+expect = []
+
+[[case]]
+id = "LOC-5.1"
+source = "earsie"
+text = "When the GitHub adapter reads an issue of a repo listed in earsie.toml, the GitHub adapter shall name the issue with the key of the repo and the issue number."
+expect = []
+
+[[case]]
+id = "LOC-5.2"
+source = "earsie"
+text = "If an issue number belongs to a pull request, then the GitHub adapter shall report that no issue was found."
+expect = []
+
+[[case]]
+id = "LOC-5.3"
+source = "earsie"
+text = "If the GitHub server has no sub-issues, then the GitHub adapter shall read issues without a parent or children."
+expect = []
+
+[[case]]
+id = "LOC-5.4"
+source = "earsie"
+text = "If no token is set in GITHUB_TOKEN or GH_TOKEN, then the GitHub adapter shall use the token of the signed-in GitHub CLI."
+expect = []
+
+[[case]]
+id = "LOC-5.5"
+source = "earsie"
+text = "If the published description is longer than 65536 characters, then the tracker sync shall refuse to publish to GitHub."
+expect = []
+
+[[case]]
+id = "TRK-001"
+source = "earsie"
+text = "If a tracker answers a read with a rate limit or a server error, then the tracker sync shall send the read once more."
+expect = []
+
+[[case]]
+id = "TRK-002"
+source = "earsie"
+text = "When a request that creates or changes a ticket fails, the tracker sync shall report the failure without sending the request again."
+expect = []
+
+[[case]]
+id = "LOC-4.7"
+source = "earsie"
+text = "When the Linear adapter creates an issue with a parent and no team, the Linear adapter shall create the issue in the team of the parent issue."
+expect = []
+
+[[case]]
+id = "LOC-4.8"
+source = "earsie"
+text = "When the user lists Linear projects, the Linear adapter shall return every team and project that the API key can read."
+expect = []
+
+[[case]]
+id = "LOC-4.1"
+source = "earsie"
+text = "When the user runs publish without the --yes option, the tracker sync shall show the change to the description without writing the change to the ticket."
+expect = []
+
+[[case]]
+id = "LOC-4.2"
+source = "earsie"
+text = "When the tracker sync publishes to a ticket, the tracker sync shall keep the text outside the managed sections unchanged."
+expect = []
+
+[[case]]
+id = "LOC-4.3"
+source = "earsie"
+text = "If the ticket changes between the publish plan and the write, then the tracker sync shall stop without writing to the ticket."
+expect = []
+
+[[case]]
+id = "LOC-4.4"
+source = "earsie"
+text = "If a requirement derived from the ticket was written from an earlier version of the ticket, then the tracker sync shall refuse to publish."
+expect = []
+
+[[case]]
+id = "LOC-4.5"
+source = "earsie"
+text = "If the policy of the ticket is not met and the user did not pass the --allow-incomplete option, then the tracker sync shall refuse to publish."
+expect = []
+
+[[case]]
+id = "LOC-4.6"
+source = "earsie"
+text = "If the tracker changes the formatting of the published sections on save, then the tracker sync shall warn the user."
+expect = []
+
+[[case]]
+id = "w-001"
+source = "written"
+text = "The onboarding flow should be intuitive and user-friendly, and it must load quickly."
+expect = ["multiple-obligations", "unmeasurable", "vague-term"]
+
+[[case]]
+id = "w-002"
+source = "written"
+text = "As a payroll clerk, I want to import the monthly overtime sheet from the time-tracking system so that I can check the totals before the payroll run on the 25th."
+expect = []
+
+[[case]]
+id = "w-003"
+source = "written"
+text = "When a note that was saved while the device was offline is opened, the app shall check the server for a newer version and merge it."
+expect = ["joined-response", "nested-conditions", "pronoun"]
+
+[[case]]
+id = "w-004"
+source = "written"
+text = "Users can pay with a credit card and a voucher or loyalty points."
+expect = ["mixed-and-or"]
+
+[[case]]
+id = "w-005"
+source = "written"
+text = "Where the vehicle has a tow bar, the parking assistant shall disable the rear sensors while a trailer is connected."
+expect = []
+
+[[case]]
+id = "w-006"
+source = "written"
+text = "When a customer who has an active subscription requests a refund for an order that was delivered more than 14 days ago, the support tool shall route the request to a senior agent for manual review."
+expect = ["long-sentence"]
+
+[[case]]
+id = "w-007"
+source = "written"
+text = "The cache must keep entries for 60 seconds and should respond quickly."
+related = ["The cache must keep entries for 90 seconds."]
+expect = ["conflicting-value", "multiple-obligations", "unmeasurable"]
+
+[[case]]
+id = "w-008"
+source = "written"
+text = "After login, when user open dashboard, if he is manager, where region is set, system shall show team report as soon as data is load."
+expect = ["too-many-conditions"]
+
+[[case]]
+id = "w-009"
+source = "written"
+text = "The customer shall be notified by SMS and/or e-mail when the parcel leaves the depot."
+expect = ["and-or", "passive-voice"]
+
+[[case]]
+id = "w-010"
+source = "written"
+text = "The controller shall apply the limits specified in section 4.2 at all times."
+expect = ["absolute", "undefined-reference"]
+
+[[case]]
+id = "w-011"
+source = "written"
+text = "Player data must be synced always, and it shall not be lost under any circumstances."
+expect = ["absolute", "multiple-obligations", "passive-voice"]
+
+[[case]]
+id = "w-012"
+source = "written"
+text = "The modem shall try the connection again three times at intervals of 10 seconds."
+expect = []
+
+[[case]]
+id = "w-013"
+source = "written"
+text = "Loyalty points: TBD"
+expect = ["missing-response", "placeholder"]
+
+[[case]]
+id = "w-014"
+source = "written"
+text = "When a manager rejects an expense claim from an employee, the HR tool must e-mail him the reason."
+expect = ["pronoun"]
+
+[[case]]
+id = "w-015"
+source = "written"
+text = "The user name shall be unique per tenant."
+related = ["The portal shall reject a username shorter than 3 characters."]
+expect = ["inconsistent-term"]
+
+[[case]]
+id = "w-016"
+source = "written"
+text = "When a payment is declined, the app shall store the card number for the next attempt."
+related = ["When a payment is declined, the app shall not store the card number."]
+expect = ["conflicting-response"]
+
+[[case]]
+id = "w-017"
+source = "written"
+text = "The app shall load the home feed fast, meaning within 1.5 seconds on a 4G connection."
+expect = []
+
+[[case]]
+id = "w-018"
+source = "written"
+text = "Display brightness shall follow the ambient light sensor as described in the hardware spec."
+expect = ["undefined-reference"]
+
+[[case]]
+id = "w-019"
+source = "written"
+text = "The barcode reader shall have high accuracy and a low error rate."
+expect = ["missing-threshold", "unmeasurable"]
+
+[[case]]
+id = "w-020"
+source = "written"
+text = "The HVAC controller shall strive to keep the room temperature comfortable."
+expect = ["unverifiable-outcome", "vague-term"]
+
+[[case]]
+id = "w-021"
+source = "written"
+text = "The cluster shall provide high availability."
+expect = ["missing-threshold", "unmeasurable"]
+
+[[case]]
+id = "w-022"
+source = "written"
+text = "When the operator holds the reset button for 3 seconds while the guard door is closed, the controller shall restart the main conveyor at the speed stored before the fault."
+expect = []
+
+[[case]]
+id = "w-023"
+source = "written"
+text = "Each purchase order above 5,000 EUR shall be approved promptly by the finance controller."
+expect = ["unmeasurable"]
+
+[[case]]
+id = "w-024"
+source = "written"
+text = "El sistema debe enviar un correo de confirmación al cliente después de cada compra."
+expect = ["unrecognised-behaviour"]
+
+[[case]]
+id = "w-025"
+source = "written"
+text = "Players can rename a saved game from the load screen."
+expect = []
+
+[[case]]
+id = "w-026"
+source = "written"
+text = "While the infusion pump is in standby mode, the pump shall sound a reminder tone every 120 seconds."
+expect = []
+
+[[case]]
+id = "w-027"
+source = "written"
+text = "If the door is closed and if the key is present, once the brake is pressed, the car shall start the engine after the start button is held for 1 second, unless the battery is below 9 V."
+expect = ["long-sentence", "too-many-conditions"]
+
+[[case]]
+id = "w-028"
+source = "written"
+text = "The app shall retry a failed upload 3 times."
+related = ["The app shall keep the 3 most recent drafts.", "The app shall retry a failed download 5 times."]
+expect = []
+
+[[case]]
+id = "w-029"
+source = "written"
+text = "The kiosk shall print a boarding pass when the passenger scans a valid passport. The kiosk shall show the gate number and the boarding time on the final screen for 20 seconds."
+expect = ["multiple-obligations", "multiple-sentences"]
+
+[[case]]
+id = "w-030"
+source = "written"
+text = "The compressor shall reduce the payload size by at least 40 % for the reference data set."
+expect = []
+
+[[case]]
+id = "w-031"
+source = "written"
+text = "The nightly job shall perform an analysis of all failed transfers and write the result to the report table."
+expect = ["joined-response", "wordy-phrase"]
+
+[[case]]
+id = "w-032"
+source = "written"
+text = "When the user taps Pay, if the basket is not empty, the app shall submit the order unless the session has expired."
+expect = []
+
+[[case]]
+id = "w-033"
+source = "written"
+text = "A checkbox labelled 'Email and/or SMS alerts' must be added to the settings page."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-034"
+source = "written"
+text = "If the device cannot reach the server, the message 'Sync later if possible' shall be shown."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-035"
+source = "written"
+text = "Alarm events shall be written to the local log and/or forwarded to the nurse station."
+expect = ["and-or", "joined-response", "passive-voice"]
+
+[[case]]
+id = "w-036"
+source = "written"
+text = "As a warehouse picker, I want to scan a shelf barcode so that I can confirm the pick location."
+expect = []
+
+[[case]]
+id = "w-037"
+source = "written"
+text = "The gateway shall, where feasible, retry and/or queue failed messages quickly."
+expect = ["and-or", "escape-clause", "joined-response", "unmeasurable"]
+
+[[case]]
+id = "w-038"
+source = "written"
+text = "When the user signs in and opens the cart, the shop shall restore the saved items."
+expect = []
+
+[[case]]
+id = "w-039"
+source = "written"
+text = "In the event that the card reader is offline, cash only shall be accepted."
+expect = ["passive-voice", "wordy-phrase"]
+
+[[case]]
+id = "w-040"
+source = "written"
+text = "The watch should ideally offer an 'Always-On Display' setting in the display menu."
+expect = ["escape-clause"]
+
+[[case]]
+id = "w-041"
+source = "written"
+text = "The latter shall be limited to 500 EUR per transaction."
+expect = ["passive-voice", "undefined-reference"]
+
+[[case]]
+id = "w-042"
+source = "written"
+text = "When the user denies the location permission, the app shall not show the nearby stores map."
+related = ["When the user grants the location permission, the app shall show the nearby stores map."]
+expect = []
+
+[[case]]
+id = "w-043"
+source = "written"
+text = "The CLI shall accept options written as --name=[value], with the square brackets typed literally."
+expect = []
+
+[[case]]
+id = "w-044"
+source = "written"
+text = "While the oven is heating, if the door opens, the heater shall be switched off until the door closes."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-045"
+source = "written"
+text = "When the user taps 'Maximise', the video player shall switch to full screen quickly."
+expect = ["unmeasurable"]
+
+[[case]]
+id = "w-046"
+source = "written"
+text = "The platform must be scalable and it should be easy to operate."
+expect = ["missing-threshold", "multiple-obligations", "vague-term"]
+
+[[case]]
+id = "w-047"
+source = "written"
+text = "The clinic portal shall show the title 'Dr.' before the name of each physician."
+expect = []
+
+[[case]]
+id = "w-048"
+source = "written"
+text = "Under no circumstances shall the infusion pump deliver a bolus above the prescribed limit."
+expect = ["absolute"]
+
+[[case]]
+id = "w-049"
+source = "written"
+text = "The session shall expire after 15 minutes of inactivity."
+related = ["The session shall expire after 30 minutes of inactivity."]
+expect = ["conflicting-value"]
+
+[[case]]
+id = "w-050"
+source = "written"
+text = "If the sensor loses contact with the controller, it shall restart."
+expect = ["pronoun"]
+
+[[case]]
+id = "w-051"
+source = "written"
+text = "The cabin door shall remain locked while the lift is moving."
+expect = []
+
+[[case]]
+id = "w-052"
+source = "written"
+text = "When the cardholder enters a wrong PIN three times in a row, the terminal shall block the card."
+expect = []
+
+[[case]]
+id = "w-053"
+source = "written"
+text = "The session of an administrator shall be terminated after 10 minutes of inactivity."
+related = ["The session of a customer shall be terminated after 30 minutes of inactivity."]
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-054"
+source = "written"
+text = "The importer shall accept spreadsheet files, e.g. .xlsx, .ods, etc."
+expect = ["vague-term"]
+
+[[case]]
+id = "w-055"
+source = "written"
+text = "Dark mode."
+expect = ["missing-response"]
+
+[[case]]
+id = "w-056"
+source = "written"
+text = "While the vehicle is parked, the infotainment unit shall play video on the front display."
+related = ["While the vehicle is moving, the infotainment unit shall not play video on the front display."]
+expect = []
+
+[[case]]
+id = "w-057"
+source = "written"
+text = "Shall log every failed login attempt and alert security if there are too many."
+expect = ["joined-response", "missing-actor", "unmeasurable"]
+
+[[case]]
+id = "w-058"
+source = "written"
+text = "As a gamer, I want cloud saves, and the game must also keep a local copy, which should be encrypted."
+expect = ["multiple-obligations", "passive-voice"]
+
+[[case]]
+id = "w-059"
+source = "written"
+text = "Timestamps in the export shall follow ISO 8601."
+expect = []
+
+[[case]]
+id = "w-060"
+source = "written"
+text = "Driver app offline mode with sync after reconnect."
+expect = ["unrecognised-behaviour"]
+
+[[case]]
+id = "w-061"
+source = "written"
+text = "The analyser shall perform a blood gas analysis on each sample within 90 seconds."
+expect = []
+
+[[case]]
+id = "w-062"
+source = "written"
+text = "Due to the fact that the sensor drifts, the firmware shall recalibrate the sensor every 24 hours."
+expect = ["wordy-phrase"]
+
+[[case]]
+id = "w-063"
+source = "written"
+text = "The records shall be deleted by midnight on the last day of the retention period."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-064"
+source = "written"
+text = "The operator is to confirm each batch before release."
+expect = []
+
+[[case]]
+id = "w-065"
+source = "written"
+text = "The user shall accept the 'Terms and Conditions' or leave the registration."
+expect = []
+
+[[case]]
+id = "w-066"
+source = "written"
+text = "The API shall have a good response time."
+expect = ["missing-threshold", "vague-term"]
+
+[[case]]
+id = "w-067"
+source = "written"
+text = "The ventilator shall raise the alarm as soon as possible after a disconnection is detected."
+expect = ["unmeasurable"]
+
+[[case]]
+id = "w-068"
+source = "written"
+text = "The app shall lock the account after 3 failed sign-in attempts."
+related = ["The app shall lock the account after 5 failed sign-in attempts.", "The app shall show the number of remaining attempts."]
+expect = ["conflicting-value"]
+
+[[case]]
+id = "w-069"
+source = "written"
+text = "The valve driver shall expose one on/off output and one read/write register per channel."
+expect = []
+
+[[case]]
+id = "w-070"
+source = "written"
+text = "If the card is expired or blocked, the terminal shall decline the payment and print a receipt."
+expect = ["joined-response"]
+
+[[case]]
+id = "w-071"
+source = "written"
+text = "The session shall be closed after TBD minutes of inactivity."
+expect = ["passive-voice", "placeholder"]
+
+[[case]]
+id = "w-072"
+source = "written"
+text = "The fan controller shall run the fan at 100 % duty cycle while the inlet temperature is above 70 °C."
+expect = []
+
+[[case]]
+id = "w-073"
+source = "written"
+text = "When the user taps Pay, the app charges the saved card."
+expect = []
+
+[[case]]
+id = "w-074"
+source = "written"
+text = "If the user has never signed in, the app shall show the welcome tour and, if possible, play the intro video."
+expect = ["escape-clause", "joined-response"]
+
+[[case]]
+id = "w-075"
+source = "written"
+text = "The dashboard shall display the current uptime of each node in days and hours."
+expect = []
+
+[[case]]
+id = "w-076"
+source = "written"
+text = "The game shall unlock the bonus level when the player collects all coins and beats the boss or finds the hidden key."
+expect = ["mixed-and-or"]
+
+[[case]]
+id = "w-077"
+source = "written"
+text = "While the vehicle is moving, the infotainment unit shall not play video on the front display."
+related = ["While the vehicle is moving, the infotainment unit shall play video on the front display."]
+expect = ["conflicting-response"]
+
+[[case]]
+id = "w-078"
+source = "written"
+text = "When the user taps Pay, if the basket is not empty, while the device is online, the app shall submit the order unless the session has expired."
+expect = ["too-many-conditions"]
+
+[[case]]
+id = "w-079"
+source = "written"
+text = "The picking list shall show the items in order of shelf position and/or weight."
+expect = ["and-or"]
+
+[[case]]
+id = "w-080"
+source = "written"
+text = "If it is not possible to open a connection within 5 seconds, the client shall switch to the backup broker."
+expect = []
+
+[[case]]
+id = "w-081"
+source = "written"
+text = "Response time of the quote API shall be below TBD ms."
+expect = ["missing-threshold", "placeholder"]
+disputed = ["missing-threshold"]
+note = "Settled: kept missing-threshold with placeholder. The response time has no threshold value, only TBD; each definition holds on its own."
+
+[[case]]
+id = "w-082"
+source = "written"
+text = "The ventilator shall raise the apnoea alarm within 20 seconds of the last breath."
+related = ["The ventilator shall log each alarm with a timestamp.", "The ventilator shall raise the apnoea alarm within 15 seconds of the last breath."]
+expect = ["conflicting-value"]
+
+[[case]]
+id = "w-083"
+source = "written"
+text = "The printer shall print labels at 300 dpi."
+related = ["The scanner shall read labels at 200 dpi.", "The scanner shall read labels at 600 dpi."]
+expect = []
+
+[[case]]
+id = "w-084"
+source = "written"
+text = "If a user who signed up before the loyalty programme started places an order, the shop shall offer enrolment at checkout in a user-friendly way."
+expect = ["nested-conditions", "vague-term"]
+
+[[case]]
+id = "w-085"
+source = "written"
+text = "The courier app shall ideally show the estimated arrival time of each stop, as described in the UX guideline."
+expect = ["escape-clause", "undefined-reference"]
+
+[[case]]
+id = "w-086"
+source = "written"
+text = "The system shall quickly notify the shift manager and the driver or the dispatcher when a delivery fails."
+expect = ["mixed-and-or", "unmeasurable"]
+
+[[case]]
+id = "w-087"
+source = "written"
+text = "The route planner shall minimise the total driving distance and never exceed the driver's shift length."
+expect = ["absolute", "joined-response", "unverifiable-outcome"]
+
+[[case]]
+id = "w-088"
+source = "written"
+text = "The app must show the order total, including tax, before the customer confirms the payment."
+expect = []
+
+[[case]]
+id = "w-089"
+source = "written"
+text = "Search results shall be sorted by price."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-090"
+source = "written"
+text = "In order to make sure that operators are aware of the state of the line, the HMI must show a banner at the top of every screen whenever any station of the line is in a fault state or is waiting for material."
+expect = ["long-sentence", "wordy-phrase"]
+
+[[case]]
+id = "w-091"
+source = "written"
+text = "Reboot the node if CPU is above 95 % and memory is above 90 % or the health check fails."
+expect = ["missing-actor", "mixed-and-or"]
+
+[[case]]
+id = "w-092"
+source = "written"
+text = "Guests can check out."
+expect = []
+
+[[case]]
+id = "w-093"
+source = "written"
+text = "In the event that an invoice that was issued before the tax rate changed is reopened, the invoice must be recalculated."
+expect = ["nested-conditions", "passive-voice", "wordy-phrase"]
+
+[[case]]
+id = "w-094"
+source = "written"
+text = "The pump shall sound an audible alarm when the battery level falls below 10 %."
+related = ["The pump shall not sound an audible alarm when the battery level falls below 10 %.", "The pump shall show a battery icon in the status bar."]
+expect = ["conflicting-response"]
+
+[[case]]
+id = "w-095"
+source = "written"
+text = "The pump shall stop the infusion when the door opens. The pump shall also sound a high-priority alarm."
+expect = ["multiple-obligations", "multiple-sentences"]
+
+[[case]]
+id = "w-096"
+source = "written"
+text = "The address shall be validated as described above."
+expect = ["passive-voice", "undefined-reference"]
+
+[[case]]
+id = "w-097"
+source = "written"
+text = "The shop shall show the customer's open invoices."
+related = ["The shop shall let a client download each invoice as PDF."]
+expect = []
+
+[[case]]
+id = "w-098"
+source = "written"
+text = "The service shall copy the invoice into the archive and then delete it."
+expect = ["joined-response", "pronoun"]
+
+[[case]]
+id = "w-099"
+source = "written"
+text = "The notes app shall let the user create a to-do list with many items."
+expect = ["unmeasurable"]
+
+[[case]]
+id = "w-100"
+source = "written"
+text = "The kiosk shall show the sign-in screen after 60 seconds of inactivity."
+related = ["The signin screen shall offer badge and PIN entry."]
+expect = ["inconsistent-term"]
+
+[[case]]
+id = "w-101"
+source = "written"
+text = "On receipt of a cancel message, the exchange gateway shall remove the order from the book."
+expect = []
+
+[[case]]
+id = "w-102"
+source = "written"
+text = "If the driver has not confirmed the delivery within 10 minutes of arriving at the stop and the customer has not signed on the device, the app shall remind the driver every 2 minutes until one of the two confirmations arrives."
+expect = ["long-sentence"]
+
+[[case]]
+id = "w-103"
+source = "written"
+text = "Same behaviour as in REQ-112, but for tablets."
+expect = ["missing-response", "undefined-reference"]
+disputed = ["missing-response", "unrecognised-behaviour"]
+note = "Settled: missing-response, not unrecognised-behaviour. A noun phrase that only points to REQ-112 certainly states no behaviour of its own."
+
+[[case]]
+id = "w-104"
+source = "written"
+text = "Whenever the tank level is low and the pump has been running for a long time."
+expect = ["missing-response", "unmeasurable"]
+
+[[case]]
+id = "w-105"
+source = "written"
+text = "The codec should maximise audio quality while keeping bandwidth low."
+expect = ["joined-response", "missing-threshold", "unmeasurable", "unverifiable-outcome"]
+disputed = ["joined-response", "missing-threshold"]
+note = "Settled: kept both. Maximising quality and keeping bandwidth low pass or fail separately, and bandwidth is a quantity named with no threshold."
+
+[[case]]
+id = "w-106"
+source = "written"
+text = "When an order that contains frozen goods is packed, the system shall print a cold-chain label."
+expect = []
+
+[[case]]
+id = "w-107"
+source = "written"
+text = "The service shall keep an adequate audit trail for the purpose of fraud investigation."
+expect = ["vague-term", "wordy-phrase"]
+
+[[case]]
+id = "w-108"
+source = "written"
+text = "As a nurse, I want the monitor to mute alarms for 2 minutes when I press the silence key."
+expect = []
+
+[[case]]
+id = "w-109"
+source = "written"
+text = "The search service shall return the first page of results within 2 seconds for 95 % of queries."
+expect = []
+
+[[case]]
+id = "w-110"
+source = "written"
+text = "Retention period for audit logs: to be defined."
+expect = ["missing-response", "placeholder"]
+
+[[case]]
+id = "w-111"
+source = "written"
+text = "When a user who has the admin role opens the audit page, the portal shall load the page quickly."
+expect = ["unmeasurable"]
+
+[[case]]
+id = "w-112"
+source = "written"
+text = "On startup the ECU shall run the memory self-test and then load the calibration data."
+expect = ["joined-response"]
+
+[[case]]
+id = "w-113"
+source = "written"
+text = "The mobile app shall never store the card number."
+related = ["The payment vault shall store the card number in encrypted form."]
+expect = ["absolute"]
+
+[[case]]
+id = "w-114"
+source = "written"
+text = "The tablet app shall warn the user that the battery is below 10 %."
+expect = []
+
+[[case]]
+id = "w-115"
+source = "written"
+text = "If the patient's heart rate exceeds 180 bpm while the monitor is in adult mode,"
+expect = ["missing-response"]
+
+[[case]]
+id = "w-116"
+source = "written"
+text = "As a player, I want to mute other players so that they cannot message me."
+expect = []
+
+[[case]]
+id = "w-117"
+source = "written"
+text = "The firmware reads the calibration table from flash. If this fails, the firmware shall use the default table and report it."
+expect = ["joined-response", "multiple-sentences", "pronoun"]
+disputed = ["multiple-obligations"]
+note = "Settled: no multiple-obligations. The second sentence has one obligation; the first is a separate sentence (multiple-sentences), not a second modal."
+
+[[case]]
+id = "w-118"
+source = "written"
+text = "The status field shall accept the values 'Open', 'To be confirmed' and 'Closed'."
+expect = []
+
+[[case]]
+id = "w-119"
+source = "written"
+text = "The login form shall show the hint 'Enter your work e-mail' under the first field."
+expect = []
+
+[[case]]
+id = "w-120"
+source = "written"
+text = "All roles, with the exception of the auditor role, shall have the ability to edit timesheets."
+expect = ["wordy-phrase"]
+
+[[case]]
+id = "w-121"
+source = "written"
+text = "The system should handle many concurrent users quickly and it should also be flexible enough to be extended later with new payment providers, if possible without any downtime and without changes to the mobile apps."
+expect = ["escape-clause", "long-sentence", "multiple-obligations", "unmeasurable", "vague-term"]
+disputed = ["passive-voice"]
+note = "Settled: no passive-voice. The behaviour is 'be flexible'; 'to be extended' qualifies the adjective and is not an action the requirement assigns."
+
+[[case]]
+id = "w-122"
+source = "written"
+text = "The message bus should guarantee sufficient throughput at peak times."
+expect = ["missing-threshold", "vague-term"]
+
+[[case]]
+id = "w-123"
+source = "written"
+text = "Nightly reconciliation of card settlements, results to finance by 07:00, etc."
+expect = ["unrecognised-behaviour", "vague-term"]
+
+[[case]]
+id = "w-124"
+source = "written"
+text = "The watchdog shall reset the MCU after 1 minute without a heartbeat."
+related = ["The watchdog shall reset the MCU after 60 seconds without a heartbeat."]
+expect = []
+
+[[case]]
+id = "w-125"
+source = "written"
+text = "When the courier scans the parcel at the depot."
+expect = ["missing-response"]
+
+[[case]]
+id = "w-126"
+source = "written"
+text = "The aforementioned report must also be available in French."
+expect = ["undefined-reference"]
+
+[[case]]
+id = "w-127"
+source = "written"
+text = "The payroll service will round each net salary to two decimal places."
+expect = []
+
+[[case]]
+id = "w-128"
+source = "written"
+text = "Checkout sometimes hangs. Must show a spinner and must time out after 20 seconds."
+expect = ["missing-actor", "multiple-obligations", "multiple-sentences"]
+
+[[case]]
+id = "w-129"
+source = "written"
+text = "As mentioned earlier, the driver must confirm the vehicle check before the first trip."
+expect = ["undefined-reference"]
+
+[[case]]
+id = "w-130"
+source = "written"
+text = "Email notifications shall include the order number."
+related = ["The app shall send one email per shipment."]
+expect = []
+
+[[case]]
+id = "w-131"
+source = "written"
+text = "When a driver whose licence expires while a trip is in progress ends the trip, the fleet app shall block new trip assignments for that driver."
+expect = ["nested-conditions"]
+
+[[case]]
+id = "w-132"
+source = "written"
+text = "The pump shall stop when it overheats."
+expect = []
+
+[[case]]
+id = "w-133"
+source = "written"
+text = "If the inlet pressure falls below 0.5 bar while the pump is running, the controller shall stop the pump."
+expect = []
+
+[[case]]
+id = "w-134"
+source = "written"
+text = "We need a bulk upload for timesheets. Managers complained that entering 40 rows by hand takes too long. The upload should take a CSV file."
+expect = ["multiple-sentences"]
+disputed = ["multiple-obligations"]
+note = "Settled: no multiple-obligations, as for w-117. 'We need' and 'should' are in separate sentences, which multiple-sentences labels."
+
+[[case]]
+id = "w-135"
+source = "written"
+text = "When an alarm that was silenced after the patient was moved to another bed becomes active again, the central station shall restore the alarm sound."
+expect = ["nested-conditions"]
+
+[[case]]
+id = "w-136"
+source = "written"
+text = "The theme editor shall let the user pick an accent colour."
+related = ["The theme editor shall store the accent color as a hex value."]
+expect = ["inconsistent-term"]
+
+[[case]]
+id = "w-137"
+source = "written"
+text = "As an SRE, I want the service to be scalable so that latency stays low during sales."
+expect = ["missing-threshold", "unmeasurable"]
+
+[[case]]
+id = "w-138"
+source = "written"
+text = "When the account is closed, all personal data is deleted within 30 days."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-139"
+source = "written"
+text = "The warehouse management system shall."
+expect = ["missing-response"]
+
+[[case]]
+id = "w-140"
+source = "written"
+text = "Where a shipment has both a billing address and a delivery address, the label shall show the latter."
+expect = []
+
+[[case]]
+id = "w-141"
+source = "written"
+text = "The app shall show the message 'Payment failed. Please try again.' when the acquirer declines the card."
+expect = []
+
+[[case]]
+id = "w-142"
+source = "written"
+text = "If the patient is registered and the order is signed and the allergy check has passed and the pharmacy is open, the system shall release the prescription."
+expect = ["too-many-conditions"]
+
+[[case]]
+id = "w-143"
+source = "written"
+text = "Where feasible, the charger shall balance the cell voltages during charging and minimise heat."
+expect = ["escape-clause", "joined-response", "unverifiable-outcome"]
+
+[[case]]
+id = "w-144"
+source = "written"
+text = "The scheduler shall try to balance the workload across nurses, where practical."
+expect = ["escape-clause", "unverifiable-outcome"]
+
+[[case]]
+id = "w-145"
+source = "written"
+text = "The user shall sign in with a company badge."
+related = ["The sign-in page shall show the company logo."]
+expect = []
+
+[[case]]
+id = "w-146"
+source = "written"
+text = "The new cache layer should reduce database load and enhance the user experience."
+expect = ["joined-response", "unverifiable-outcome"]
+
+[[case]]
+id = "w-147"
+source = "written"
+text = "When the measured latency exceeds 250 ms, the client shall switch to the audio-only stream."
+expect = []
+
+[[case]]
+id = "w-148"
+source = "written"
+text = "Log in with SSO."
+expect = ["missing-actor"]
+
+[[case]]
+id = "w-149"
+source = "written"
+text = "As a patient, I want to be reminded of my appointment one day ahead."
+expect = ["passive-voice"]
+
+[[case]]
+id = "w-150"
+source = "written"
+text = "In order to pick an item the picker has to make a selection of the bin on the handheld."
+expect = ["wordy-phrase"]
+
+[[case]]
+id = "w-151"
+source = "written"
+text = "The API shall be available to partners over HTTPS only."
+expect = []
+
+[[case]]
+id = "w-152"
+source = "written"
+text = "The lift door must stay closed whenever the cabin moves, without exception."
+expect = ["absolute"]
+
+[[case]]
+id = "w-153"
+source = "written"
+text = "Fix: do not allow negative quantities in the pick list."
+expect = ["missing-actor"]
+
+[[case]]
+id = "w-154"
+source = "written"
+text = "The app shall save the draft and shall show a confirmation toast."
+expect = ["multiple-obligations"]
+
+[[case]]
+id = "w-155"
+source = "written"
+text = "The app shall offer the following themes: light, dark and high contrast (final list TBC)."
+expect = ["placeholder"]
+
+[[case]]
+id = "w-156"
+source = "written"
+text = "The door controller shall unlock for either a badge and a PIN together, or a fingerprint alone."
+expect = []
+
+[[case]]
+id = "w-157"
+source = "written"
+text = "The agent shall record the alarm in the event log that belongs to the affected ward."
+expect = []
+
+[[case]]
+id = "w-158"
+source = "written"
+text = "If the session token has expired, the gateway shall reject the request."
+related = ["If the session token has expired, the gateway shall accept the request."]
+expect = ["conflicting-response"]
+
+[[case]]
+id = "w-159"
+source = "written"
+text = "Search has to be fast."
+expect = ["unmeasurable", "vague-term"]
+
+[[case]]
+id = "w-160"
+source = "written"
+text = "If the user must change the password, the portal shall open the password form after sign-in."
+expect = []
+
+[[case]]
+id = "w-161"
+source = "written"
+text = "The agent shall rotate the log file when the size exceeds 50 MB."
+related = ["The agent shall compress each rotated logfile.", "The agent shall delete compressed files older than 30 days."]
+expect = ["inconsistent-term"]
+
+[[case]]
+id = "w-162"
+source = "written"
+text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit."
+expect = ["unrecognised-behaviour"]
+
+[[case]]
+id = "w-163"
+source = "written"
+text = "The report must include the cost centre and the project code or the manager's name and be exported as PDF."
+expect = ["joined-response", "mixed-and-or", "passive-voice"]
+
+[[case]]
+id = "w-164"
+source = "written"
+text = "If, when the pump is running, the inlet pressure falls below 0.5 bar, the controller shall stop the pump."
+expect = ["nested-conditions"]
+
+[[case]]
+id = "w-165"
+source = "written"
+text = "The export shall contain the title and the date of each document in the format given in section 2."
+expect = ["undefined-reference"]
+
+[[case]]
+id = "w-166"
+source = "written"
+text = "Where the feasible route set is empty, the planner shall mark the order as unroutable and tell the dispatcher."
+expect = ["joined-response"]
+
+[[case]]
+id = "w-167"
+source = "written"
+text = "If the door is open and the alarm is armed or the timer has expired, the panel shall sound the siren and send a message to the guard."
+expect = ["joined-response", "mixed-and-or"]
+
+[[case]]
+id = "w-168"
+source = "written"
+text = "The file browser shall list only the folders that the signed-in user can read."
+expect = []
+
+[[case]]
+id = "w-169"
+source = "written"
+text = "The backup shall be 100% reliable and restores must finish quickly."
+expect = ["absolute", "multiple-obligations", "unmeasurable"]
+
+[[case]]
+id = "w-170"
+source = "written"
+text = "As a recruiter, I want to shortlist a candidate and e-mail the hiring manager in one step."
+expect = ["joined-response"]
+
+[[case]]
+id = "w-171"
+source = "written"
+text = "Refunds shall go to the original card AND/OR to store credit (TBD with finance)."
+expect = ["and-or", "placeholder"]
+
+[[case]]
+id = "w-172"
+source = "written"
+text = "Payroll must run on the 25th. It should skip weekends, and it shall send payslips by e-mail."
+expect = ["multiple-obligations", "multiple-sentences"]
+
+[[case]]
+id = "w-173"
+source = "written"
+text = "When the gateway forwards a message to the broker, the system shall always log it."
+expect = ["absolute", "pronoun"]
+
+[[case]]
+id = "w-174"
+source = "written"
+text = "Where a parcel weighs more than 30 kg, the label printer shall print the heavy-load warning."
+related = ["Where a parcel weighs more than 25 kg, the label printer shall print the heavy-load warning."]
+expect = ["conflicting-value"]
+
+[[case]]
+id = "w-175"
+source = "written"
+text = "The API shall answer 99 % of read requests with a response time of at most 300 ms."
+expect = []
+
+[[case]]
+id = "w-176"
+source = "written"
+text = "The rule editor shall offer the operators AND, OR and NOT."
+expect = []
+
+[[case]]
+id = "w-177"
+source = "written"
+text = "When the supervisor marks that a shipment should be held, the system shall remove the shipment from the loading list."
+expect = []
+
+[[case]]
+id = "w-178"
+source = "written"
+text = "If the conveyor belt speed exceeds 2.5 m/s, the controller shall cut motor power within 200 ms."
+expect = []
+
+[[case]]
+id = "w-179"
+source = "written"
+text = "The battery should last a long time and charging must be rapid."
+expect = ["multiple-obligations", "unmeasurable"]
+
+[[case]]
+id = "w-180"
+source = "written"
+text = "The app shall log out the user after 10 minutes of inactivity on the check-out page."
+related = ["The app shall log out the user after 20 minutes of inactivity on the checkout page."]
+expect = ["conflicting-value", "inconsistent-term"]
+
+[[case]]
+id = "w-181"
+source = "written"
+text = "The wizard shall let the technician set up the printer quickly."
+related = ["The setup wizard shall start on first boot."]
+expect = ["unmeasurable"]
+
+[[case]]
+id = "w-182"
+source = "written"
+text = "Reject the file with the exception code E-204 when a record has fewer than 12 fields."
+expect = ["missing-actor"]
+
+[[case]]
+id = "w-183"
+source = "written"
+text = "Close the ticket and notify the reporter."
+expect = ["joined-response", "missing-actor"]
+
+[[case]]
+id = "w-184"
+source = "written"
+text = "The game shall never show ads to players under 13."
+related = ["The game shall show ads to players under 13."]
+expect = ["absolute", "conflicting-response"]
+
+[[case]]
+id = "w-185"
+source = "written"
+text = "The receipt shall be sent by e-mail."
+related = ["The app shall let the user change the email address in the profile."]
+expect = ["inconsistent-term", "passive-voice"]
+
+[[case]]
+id = "w-186"
+source = "written"
+text = "While in flight mode, when the altitude is below 50 m, if the landing gear is up, the drone shall descend no further until the pilot confirms, provided that GPS is locked."
+expect = ["long-sentence", "too-many-conditions"]
+
+[[case]]
+id = "w-187"
+source = "written"
+text = "Where the site has a cold room, when a pallet is scanned, if the product is frozen and unless the cold room is full, the WMS shall assign a cold-room slot before the pallet leaves the dock."
+expect = ["long-sentence", "too-many-conditions"]
+
+[[case]]
+id = "w-188"
+source = "written"
+text = "The 'Large Print' theme shall always use a font size of 18 pt for body text."
+expect = ["absolute"]
+
+[[case]]
+id = "w-189"
+source = "written"
+text = "As an admin, I want to export users and/or groups so that I can prepare audits."
+expect = ["and-or"]
+
+[[case]]
+id = "w-190"
+source = "written"
+text = "When the payment succeeds, the shop shall save the order and send a receipt to the customer as soon as possible."
+expect = ["joined-response", "unmeasurable"]
+
+[[case]]
+id = "w-191"
+source = "written"
+text = "The matchmaking service shall pair players of similar skill promptly."
+expect = ["unmeasurable", "vague-term"]
+
+[[case]]
+id = "w-192"
+source = "written"
+text = "Should validate the IBAN before submitting the transfer and show error if it is wrong."
+expect = ["joined-response", "missing-actor", "pronoun"]
+disputed = ["pronoun"]
+note = "Settled: kept pronoun. 'it is wrong' can refer to the IBAN or to the transfer."
+
+[[case]]
+id = "w-193"
+source = "written"
+text = "The form shall show the error 'You must accept the terms' in an appropriate place."
+expect = ["vague-term"]
+
+[[case]]
+id = "w-194"
+source = "written"
+text = "The controller shall, as far as possible, try to avoid temperature overshoot."
+expect = ["escape-clause", "unverifiable-outcome"]
+
+[[case]]
+id = "w-195"
+source = "written"
+text = "Improve checkout conversion on mobile."
+expect = ["missing-actor", "unverifiable-outcome"]
+
+[[case]]
+id = "w-196"
+source = "written"
+text = "When the user selects the 'Fast Lane' delivery option, the checkout shall add a fee of 4.99 EUR."
+expect = []
+
+[[case]]
+id = "w-197"
+source = "written"
+text = "Must be encrypted at rest."
+expect = ["missing-actor", "passive-voice"]
+
+[[case]]
+id = "w-198"
+source = "written"
+text = "Update service checks for new firmware once every 24 hours."
+expect = []
+
+[[case]]
+id = "w-199"
+source = "written"
+text = "Telemetry packets shall be compressed to the extent practicable."
+expect = ["escape-clause", "passive-voice"]
+
+[[case]]
+id = "w-200"
+source = "written"
+text = "The scheduler runs the cleanup job every night at 02:00 UTC."
+expect = []
+
+[[case]]
+id = "w-201"
+source = "written"
+text = "After a short delay, the kiosk shall dim the screen and/or show the screensaver."
+expect = ["and-or", "joined-response", "unmeasurable"]
+
+[[case]]
+id = "w-202"
+source = "written"
+text = "The user enters the tracking number. The app shows the current parcel status."
+expect = ["multiple-sentences"]
+
+[[case]]
+id = "w-203"
+source = "written"
+text = "The firmware shall use an appropriate watchdog timeout and recover in a reasonable way after a brown-out."
+expect = ["joined-response", "vague-term"]
+
+[[case]]
+id = "w-204"
+source = "written"
+text = "The editor shall let the user drag and drop images into the page."
+expect = []
+
+[[case]]
+id = "w-205"
+source = "written"
+text = "Weekly export of payroll data to the general ledger."
+expect = ["unrecognised-behaviour"]
+
+[[case]]
+id = "w-206"
+source = "written"
+text = "Wherever practical, reuse the existing address validation service instead of writing a new one."
+expect = ["escape-clause", "missing-actor"]
+
+[[case]]
+id = "w-207"
+source = "written"
+text = "The controller shall close the valve; the controller must not reopen the valve until an operator resets the fault."
+expect = ["multiple-obligations"]
+
+[[case]]
+id = "w-208"
+source = "written"
+text = "Print the text 'Handle with appropriate care' below the barcode."
+expect = ["missing-actor"]
+
+[[case]]
+id = "w-209"
+source = "written"
+text = "System must to send confirmation email when order is create."
+expect = []
+
+[[case]]
+id = "w-210"
+source = "written"
+text = "The receipt shall show the amount before tax, the amount after tax, and the tip when the customer adds one, if the merchant enables tips."
+expect = []
+
+[[case]]
+id = "w-211"
+source = "written"
+text = "The line manager approves overtime above 10 hours per week (TODO: confirm with HR)."
+expect = ["placeholder"]
+
+[[case]]
+id = "w-212"
+source = "written"
+text = "After the nurse links the patient record to the wristband, the monitor shall display its ID."
+expect = ["pronoun"]
+
+[[case]]
+id = "w-213"
+source = "written"
+text = "When the battery charge reaches 100 %, the charger shall switch to trickle mode."
+expect = []

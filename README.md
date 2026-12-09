@@ -904,6 +904,33 @@ structural differences are reported; equivalence needs a person.
 - `check` and `assess` share some rule names but differ in scope: `check` runs
   its quality rules only on sentences with "shall", and `assess` on any text.
 
+### Measured precision and recall
+
+Each rule is measured against a labelled corpus, `tests/corpus/quality.toml`:
+requirement texts, each labelled with the rules that truly apply to it. The
+measured figures, rule by rule with every false positive and false negative, are
+in [`tests/corpus/REPORT.md`](tests/corpus/REPORT.md). A test fails when the report is not
+what the rules give today, so a change to a rule shows its measured effect in
+the same commit.
+
+The labels were made blind to the engine: most texts were written for the corpus
+from the rule definitions alone, the rest are earsie's own requirements, and two
+models labelled every text independently against the same definitions, without
+seeing earsie's code, documentation or output, or each other's labels. Where
+they disagreed, the decision and its reason are recorded with the text, and all
+labels were settled before the engine was first run on them.
+
+The figures describe the rules on this corpus, not their rates in the field:
+most texts were written to exercise the rules, so defects are far more common
+there than in real requirements, and the labellers are models, not a panel of
+requirements engineers. Use them to compare rules and to see what a change does,
+not as a guarantee. To see the current figures:
+
+```console
+$ uv run python -m tests.quality_corpus            # print the report
+$ uv run python -m tests.quality_corpus --write    # rewrite REPORT.md after a change
+```
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
