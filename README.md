@@ -684,7 +684,7 @@ heuristic warning that may be a false positive, and costs less.
 
 | Dimension | Rule | Kind, severity | Detects |
 |---|---|---|---|
-| Ambiguity | `vague-term` | issue, medium | "fast", "user-friendly", "etc." (the `check` list, with `[vague_terms]`); not when a definition with a number follows ("fast, meaning within 2 seconds", "fast (under 2 s)") |
+| Ambiguity | `vague-term` | issue, medium | "fast", "user-friendly", "etc." (the `check` list, with `[vague_terms]`); not when a definition with a measurement follows: a number after "within", "under", "below" ... or with a unit ("fast, meaning within 2 seconds", "fast (2 s on 4G)"); "user-friendly (see REQ-12)" is still vague |
 | | `escape-clause` | issue, high | "if possible", "where feasible" |
 | | `and-or` | issue, medium | "and/or" |
 | | `pronoun` | potential, low | "it", "they" after the modal verb |
@@ -713,9 +713,11 @@ heuristic warning that may be a false positive, and costs less.
 Quoted text (a message, a label: '...', "...", “...”) is content, not the
 requirement's own wording: a match wholly inside a quotation counts for none of
 the wording rules (vague, escape, and/or, pronoun, quantity, threshold,
-absolute, placeholder, passive, reference, joined, nested, wordy), and a full
-stop inside one ends no sentence. A requirement written entirely in quotes is
-assessed as usual.
+absolute, passive, reference, joined, nested, wordy), and a full stop inside one
+ends no sentence. A placeholder still counts inside quotes (the message "TBD" is
+a message still to be written), so a quoted value such as 'To be confirmed' is
+flagged too. A requirement written entirely in quotes is assessed as usual, and
+a `"` right after a digit is an inch mark (5"), not a quotation.
 
 The rules are notation-neutral: they read the requirement cut into its
 conditions (When, While, If, Where, Unless, Once, As soon as ... leading or
@@ -731,8 +733,10 @@ refunds", "The users approve refunds"), or a word between a subject and an
 object ("Each order gets a number"); or a sentence that starts with a bare
 verb: a known verb ("Send a receipt"), a two-word verb ("Log in", "Back up"),
 or any other word followed by "the", "a", "each" ... ("Archive the order"),
-unless it is a plural, an -ing, -ed or -ly form or a linking word ("Then the
-node reboots"). When none is found, the certainty decides: a text
+unless it is a plural, an -ing, -ed or -ly form (but "Supply", "Embed",
+"Bring", "Focus" ... are verbs), a preposition, or a linking word or adverb
+("Then the node reboots", "Between the two nodes", "Always the latest
+version"). When none is found, the certainty decides: a text
 with no candidate main clause (only conditions, a noun phrase, a single word)
 certainly states no behaviour and fails with a critical `missing-response`;
 a text that still reads like a clause (three words or more, a word after a

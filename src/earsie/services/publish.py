@@ -56,19 +56,50 @@ def _normal(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").strip().split("\n"))
 
 
-_ITEM = re.compile(r"^\s*(\d+)(\\?)[.)][ \t]+")
+_ITEM = re.compile(r"^( *)(\d+)(\\?)\.[ \t]+")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _items(text: str, escapes: bool) -> str:
+    """_normal, with a numbered item's alignment padding removed: Linear
+    right-aligns the numbers of a long list (" 1." ... "10."), which is the same
+    list. Only the padding that brings a number to the width of the widest one,
+    only with "." (earsie's delimiter), and never inside a fenced block, so that a
+    nested item or a step in a scenario still counts as a change. With `escapes`,
+    "1\\." also reads as "1.", as a tracker may escape the numbers."""
+    lines = _normal(text).split("\n")
+    fenced, fence = [], None
+    for line in lines:
+        m = _FENCE.match(line)
+        if fence is None and m:
+            fence = m.group(1)[0] * 3
+        elif fence is not None and m and m.group(1).startswith(fence):
+            fence = None
+            fenced.append(True)
+            continue
+        fenced.append(fence is not None or bool(m))
+    numbers = [m for line, f in zip(lines, fenced, strict=True) if not f
+               and (m := _ITEM.match(line))]  # fmt: skip
+    width = max((len(m.group(2)) for m in numbers), default=0)
+    out = []
+    for line, f in zip(lines, fenced, strict=True):
+        m = None if f else _ITEM.match(line)
+        if m and len(m.group(1)) + len(m.group(2)) <= width:
+            escape = "" if escapes else m.group(3)
+            line = f"{m.group(2)}{escape}. " + line[m.end() :]
+        out.append(line)
+    return "\n".join(out)
 
 
 def _aligned(text: str) -> str:
-    """As _normal, and a numbered item's indentation ignored: Linear right-aligns
-    the numbers of a long list (" 1." ... "10."), which is the same list."""
-    return "\n".join(_ITEM.sub(r"\1\2. ", line) for line in _normal(text).split("\n"))
+    """As _normal, and the alignment of a numbered list's items ignored."""
+    return _items(text, escapes=False)
 
 
 def _same_items(text: str) -> str:
     """As _aligned, and "1\\." read as "1.": a tracker that escapes the numbers of
     a published list would otherwise be asked to take it again on every publish."""
-    return "\n".join(_ITEM.sub(r"\1. ", line) for line in _normal(text).split("\n"))
+    return _items(text, escapes=True)
 
 
 def plan(cfg: Config, ref: str, allow_incomplete: bool = False) -> Plan:

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 from . import rules as words
 
-RULESET_VERSION = "2"
+RULESET_VERSION = "3"
 
 DIMENSIONS = (
     "ambiguity",
@@ -429,11 +429,21 @@ _PHRASAL = re.compile(
 # "Then the node reboots", "Also the cache".
 _NOT_IMPERATIVE = frozenset(
     "also only then now here there so thus otherwise finally first next after before "
-    "both either neither not just even still again maybe perhaps please".split()
+    "both either neither not just even still again maybe perhaps please always never "
+    "however hence therefore because since like as about during without through "
+    "throughout until between among upon against around behind beyond despite except "
+    "inside outside toward towards beside along across".split()
 )
 _DETERMINER = re.compile(
     r"\s+(?:the|a|an|each|every|all|any|this|these|those|its|their|our|my|your)(?![\w-])",
     re.I,
+)
+
+
+# Verbs the suffix checks below would refuse ("Supply", "Embed", "Bring", "Focus").
+IMPERATIVE_VERBS = frozenset(
+    "apply comply multiply reply supply embed feed seed speed shed bring ping ring "
+    "string focus".split()
 )
 
 
@@ -452,6 +462,8 @@ def _imperative(text: str, a: int, b: int) -> bool:
         if word in words._NOUN_OR_VERB:
             return bool(words._OBJECT_START.match(rest))
         return bool(re.match(r"\s+\w", rest))
+    if word in IMPERATIVE_VERBS:
+        return bool(_DETERMINER.match(rest))
     return bool(
         _DETERMINER.match(rest)
         and not _plural(word)
@@ -821,12 +833,13 @@ _PRONOUN_USE = re.compile(
 )
 _CONJUNCTION = re.compile(r"(?:as|so) long as\b", re.I)
 _AS_SOON_AS = re.compile(r"as\s+soon\s+as\b", re.I)
-_QUOTED = re.compile(r'"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)\'[^\']*\'(?!\w)')
+_QUOTED = re.compile(r'(?<!\d)"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)\'[^\']*\'(?!\w)')
 # Rules about the requirement's own wording: a match wholly inside a quotation
-# (a message, a label) is content, not wording.
+# (a message, a label) is content, not wording. Not `placeholder`: a quoted "TBD"
+# is a message still to be written.
 WORDING_RULES = frozenset(
     "vague-term escape-clause and-or pronoun mixed-and-or unmeasurable unverifiable-outcome "
-    "missing-threshold absolute placeholder passive-voice undefined-reference "
+    "missing-threshold absolute passive-voice undefined-reference "
     "joined-response nested-conditions wordy-phrase".split()
 )
 
@@ -839,12 +852,28 @@ _DEFINITION = re.compile(
     re.I,
 )
 DEFINITION_WORDS = 6
+# A measurement: a number after a comparator ("within 2", "under 2", "< 200"), or
+# with a unit ("2 seconds", "800 ms", "95%"). Not a number in an identifier or a
+# reference ("REQ-12", "WCAG 2.1", "section 4").
+_MEASURE_NUMBER = r"(?<![\w.-])\d+(?:[.,]\d+)?"
+_MEASUREMENT = re.compile(
+    r"(?:(?<![\w-])(?:within|under|below|above|over|less\s+than|more\s+than|fewer\s+than"
+    r"|at\s+most|at\s+least|up\s+to|no\s+more\s+than|in)\s+|[<>≤≥]=?\s*)"
+    + _MEASURE_NUMBER
+    + r"|"
+    + _MEASURE_NUMBER
+    + r"\s*(?:%|percent|ms|milliseconds?|s|secs?|seconds?|min|mins|minutes?|h|hours?"
+    r"|days?|kb|mb|gb|tb|px|pt|fps|hz|khz|mhz|ghz|rpm|clicks?|taps?|steps?|users?"
+    r"|requests?|items?|characters?)(?![\w-])",
+    re.I,
+)
 
 
 def _defined(text: str, end: int) -> bool:
-    """Whether the vague term ending at `end` is defined by a number right after it."""
+    """Whether the vague term ending at `end` is defined by a measurement right after it."""
     m = _DEFINITION.match(text, end)
-    return bool(m) and bool(_DIGIT.search(" ".join(text[m.end() :].split()[:DEFINITION_WORDS])))
+    window = " ".join(text[m.end() :].split()[:DEFINITION_WORDS]) if m else ""
+    return bool(m) and bool(_MEASUREMENT.search(window))
 
 
 def _quotations(text: str) -> list[tuple[int, int]]:
@@ -1322,7 +1351,8 @@ def ruleset_digest() -> str:
                      _PLACEHOLDER.pattern, _PRONOUN_USE.pattern, _CONJUNCTION.pattern,
                      _QUOTED.pattern, _REPORTING.pattern, _BOUNDARY.pattern,
                      _VERB_BEFORE.pattern, _DOTTED.pattern, _BEFORE_OBJECT.pattern, _WORD.pattern,
-                     _PHRASAL.pattern, _DETERMINER.pattern, _DEFINITION.pattern],
+                     _PHRASAL.pattern, _DETERMINER.pattern, _DEFINITION.pattern,
+                     _MEASUREMENT.pattern],
         "words": [
             words.VAGUE_TERMS, words.UNMEASURABLE, words.ESCAPE_CLAUSES, words._VERBS,
             sorted(words._NOUN_OR_VERB), words._IRREGULAR,
@@ -1330,6 +1360,7 @@ def ruleset_digest() -> str:
             WORDY_PHRASES, OBLIGATIONS, OBLIGATION_MARKERS, FINITE_VERBS,
             sorted(_NOT_PLURAL), sorted(_NOT_SUBJECT), sorted(words._ABBREVIATIONS),
             sorted(_NOT_IMPERATIVE), sorted(WORDING_RULES), [DEFINITION_WORDS],
+            sorted(IMPERATIVE_VERBS),
         ],
     }  # fmt: skip
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()

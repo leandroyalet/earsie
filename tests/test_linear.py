@@ -152,10 +152,15 @@ def test_publish_warns_when_linear_reformats_the_section(linear):
 def test_publish_after_linear_aligns_the_numbers_has_nothing_more_to_write(linear):
     # Linear saves a list of ten or more items with its numbers right-aligned (" 1." ... "10.").
     approved_requirement(linear)
+    for n in range(2, 11):
+        text = SENTENCE.replace("500 EUR", f"{n}00 EUR")
+        run("new", "-c", "billing-app", "-f", "refunds", "--source", "ENG-12", "--text", text)
+        run("approve", f"ENG-12.{n}")
     linear.on_update = lambda text: re.sub(r"(?m)^(\d)\. ", r" \1. ", text)
     r = publish_yes("ENG-12")
     assert r.exit_code == 0, r.output
-    assert " 1. If a refund" in linear.issues["ENG-12"]["description"]
+    description = linear.issues["ENG-12"]["description"]
+    assert " 1. If a refund" in description and "10. If a refund" in description
     assert "changed the formatting" not in r.output  # the same list, in valid Markdown
     r = run("publish", "ENG-12")
     assert r.exit_code == 0, r.output

@@ -65,7 +65,6 @@ def test_a_noun_phrase_still_certainly_states_no_behaviour(text):
         ('While offline, the banner shall read "Retry if possible".', "escape-clause"),
         ("The checkout shall label express orders 'fast delivery'.", "vague-term"),
         ("The form shall show the hint “Use letters and/or digits”.", "and-or"),
-        ("The field shall show 'TBD' until a price is set.", "placeholder"),
         ("The tooltip shall say 'Saving may take a while'.", "multiple-obligations"),
     ],
 )  # fmt: skip
@@ -121,3 +120,73 @@ def test_a_vague_term_defined_by_a_number_in_the_text_is_not_vague(text):
 )
 def test_a_vague_term_with_no_definition_by_a_number_is_still_vague(text):
     assert "vague-term" in rules(text)
+
+
+# ---------------------------------------------------------------- review of ruleset 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'The app shall display the error message "TBD" when the upload fails.',
+        "The app shall show the label '???' on the button.",
+    ],
+)
+def test_a_quoted_placeholder_is_still_missing_content(text):
+    a = assess(text)
+    assert "placeholder" in {i.rule for i in a.issues}
+    assert a.critical
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Between the two nodes.",
+        "Through the API only.",
+        "However the export.",
+        "Always the latest version.",
+        "Without the password.",
+        "Until the end of the month.",
+    ],
+)
+def test_a_fragment_that_starts_with_a_preposition_or_adverb_is_no_imperative(text):
+    found = rules(text)
+    assert "missing-actor" not in found
+    assert "missing-response" in found
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Supply the receipt.", "Embed the video.", "Bring the report to the manager.",
+     "Focus the search field.", "Apply the discount."],
+)  # fmt: skip
+def test_a_bare_verb_with_a_noun_like_ending_is_an_imperative(text):
+    found = rules(text)
+    assert "missing-actor" in found
+    assert not assess(text).critical
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The page shall be user-friendly (see REQ-12).",
+        "The page shall be user-friendly (WCAG 2.1 is out of scope).",
+        "The report shall be user-friendly: section 4 lists the layout.",
+        "The UI shall be fast - REQ-3 explains why.",
+    ],
+)
+def test_a_number_that_is_no_measurement_does_not_define_a_vague_term(text):
+    assert "vague-term" in rules(text)
+
+
+def test_a_measurement_with_a_unit_and_no_comparator_defines_a_vague_term():
+    assert "vague-term" not in rules("The page shall load fast (2 seconds on 4G).")
+
+
+def test_an_inch_mark_opens_no_quotation():
+    found = rules('The 5" screen shall be supported. The 7" screen shall be user-friendly.')
+    assert {"multiple-sentences", "vague-term"} <= found
+
+
+def test_a_quotation_may_end_with_a_digit():
+    assert "vague-term" not in rules('The app shall show "fast lane 5" on express orders.')

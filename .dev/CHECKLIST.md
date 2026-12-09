@@ -179,6 +179,14 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
       `conflicting-response` 0.40 (worded differently), `undefined-reference`
       0.44 ("specified in section 4.2"); precision: `pronoun` 0.45,
       `unrecognised-behaviour` 0.38. `check` still flags quoted text
+- [x] Ruleset 3, from the review of ruleset 2: a quoted placeholder still
+      counts; prepositions and adverbs start no imperative ("Between the two
+      nodes."); a vague term is defined only by a measurement (a comparator or
+      a unit), not "see REQ-12"; an inch mark (5") opens no quotation; "Supply",
+      "Embed", "Bring", "Focus" are imperatives. Publish ignores only alignment
+      padding of "." items outside fenced blocks [test_quality_ruleset2,
+      test_publish_normalise]. Cost on the corpus: a quoted status value
+      ('To be confirmed') is a placeholder again (issues' precision 0.97 -> 0.96)
 - [ ] Calibrate penalties, weights and thresholds against requirements people
       have rated (the model is an uncalibrated heuristic); the corpus labels
       presence only, not severity
