@@ -684,7 +684,7 @@ heuristic warning that may be a false positive, and costs less.
 
 | Dimension | Rule | Kind, severity | Detects |
 |---|---|---|---|
-| Ambiguity | `vague-term` | issue, medium | "fast", "user-friendly", "etc." (the `check` list, with `[vague_terms]`) |
+| Ambiguity | `vague-term` | issue, medium | "fast", "user-friendly", "etc." (the `check` list, with `[vague_terms]`); not when a definition with a number follows ("fast, meaning within 2 seconds", "fast (under 2 s)") |
 | | `escape-clause` | issue, high | "if possible", "where feasible" |
 | | `and-or` | issue, medium | "and/or" |
 | | `pronoun` | potential, low | "it", "they" after the modal verb |
@@ -696,7 +696,7 @@ heuristic warning that may be a false positive, and costs less.
 | Completeness | `missing-response` | issue, critical | certainly no behaviour: only condition clauses ("When the user submits the order."), a noun phrase or single word ("Login.", "The export button.", "42"), or a modal verb with nothing after it |
 | | `unrecognised-behaviour` | potential, medium | no obligation marker or known verb, but the text reads like a clause ("x y z", text in another language, a verb outside the lists): the behaviour may not be stated |
 | | `placeholder` | issue, critical | "TBD", "TBC", "TODO", "???", "to be defined" |
-| | `missing-actor` | issue, high | "Shall log errors", "Send a receipt": no one acts |
+| | `missing-actor` | issue, high | "Shall log errors", "Send a receipt", "Archive the order", "Log in with SSO": no one acts |
 | | `passive-voice` | potential, medium | a passive after the modal with no "by" |
 | | `undefined-reference` | potential, medium | "as described above", "see below", "the latter" (not "the former owner") |
 | Atomicity | `multiple-sentences` | issue, high | more than one sentence ("e.g.", "Mr.", "Dr.", "U.S. users" and a "???" placeholder do not end one) |
@@ -710,6 +710,13 @@ heuristic warning that may be a false positive, and costs less.
 | | `conflicting-value` | potential, high | a related requirement identical but for its numbers |
 | | `inconsistent-term` | potential, low | a term spelt differently in related requirements ("e-mail", "email"); the spaced form after "to" or a modal verb is a verb ("sign-in" page, "to sign in") and is not counted |
 
+Quoted text (a message, a label: '...', "...", “...”) is content, not the
+requirement's own wording: a match wholly inside a quotation counts for none of
+the wording rules (vague, escape, and/or, pronoun, quantity, threshold,
+absolute, placeholder, passive, reference, joined, nested, wordy), and a full
+stop inside one ends no sentence. A requirement written entirely in quotes is
+assessed as usual.
+
 The rules are notation-neutral: they read the requirement cut into its
 conditions (When, While, If, Where, Unless, Once, As soon as ... leading or
 trailing, with or without a comma; a chain such as "if X while Y" is two
@@ -722,7 +729,10 @@ are, was, were, has, have, does, do, a known verb in its third-person form
 any word after a plural subject with more words after it ("Managers approve
 refunds", "The users approve refunds"), or a word between a subject and an
 object ("Each order gets a number"); or a sentence that starts with a bare
-verb ("Send a receipt"). When none is found, the certainty decides: a text
+verb: a known verb ("Send a receipt"), a two-word verb ("Log in", "Back up"),
+or any other word followed by "the", "a", "each" ... ("Archive the order"),
+unless it is a plural, an -ing, -ed or -ly form or a linking word ("Then the
+node reboots"). When none is found, the certainty decides: a text
 with no candidate main clause (only conditions, a noun phrase, a single word)
 certainly states no behaviour and fails with a critical `missing-response`;
 a text that still reads like a clause (three words or more, a word after a
@@ -902,7 +912,8 @@ structural differences are reported; equivalence needs a person.
 - `compare` reads the latest stored ticket; a requirement written from an older
   version is shown with its `source_state`.
 - `check` and `assess` share some rule names but differ in scope: `check` runs
-  its quality rules only on sentences with "shall", and `assess` on any text.
+  its quality rules only on sentences with "shall", and `assess` on any text;
+  `assess` ignores quoted text and defined vague terms, and `check` does not.
 
 ### Measured precision and recall
 

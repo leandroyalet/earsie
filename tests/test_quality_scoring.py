@@ -153,7 +153,7 @@ def test_the_ruleset_version_changes_with_the_rules():
     """Changing a rule, a penalty, a weight or a word list changes what a score means:
     bump RULESET_VERSION and update the digest pinned here."""
     assert {RULESET_VERSION: ruleset_digest()} == {
-        "1": "c435600208a0c5dbf5fc6984edf7ab90bdb9a826dd2f436f6086ca8431713e3a",
+        "2": "3e326bb8ba3bd9d5c214e0f29e41f87ea7a5687f4f72262013c20e6c4fb0843d",
     }, "the rules changed: bump RULESET_VERSION and pin the new digest"
 
 

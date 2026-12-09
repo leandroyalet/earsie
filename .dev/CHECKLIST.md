@@ -169,13 +169,16 @@ The roadmap itself is tracked in earsie: `earsie status LOC-1 --tree`.
       texts (213 written from the rule definitions, 49 of earsie's own), labelled
       blind by two models; tests/corpus/REPORT.md, kept up to date by a test
       [test_quality_corpus]
-- [ ] Act on the first measurement (REPORT.md): imperatives with a verb outside
-      the list ("Reboot the node if ...", "Log in with SSO") get a false critical
-      `missing-response` instead of `missing-actor`; quoted text still triggers
-      `escape-clause` and `multiple-sentences`; `vague-term` ignores a definition
-      in the text ("fast, meaning within 1.5 seconds"); "specified in section 4.2"
-      is not an `undefined-reference`; `joined-response` recall 0.35,
-      `nested-conditions` 0.33
+- [x] Ruleset 2, from the first measurement: an imperative with a verb outside
+      the list ("Reboot the node if ...", "Log in with SSO") gets `missing-actor`,
+      not a false critical `missing-response`; quoted text is content for the
+      wording rules and ends no sentence; a vague term defined by a number
+      ("fast, meaning within 1.5 seconds") is not vague. Issues' precision on the
+      corpus 0.89 -> 0.97, no true positive lost [test_quality_ruleset2]
+- [ ] Recall: `joined-response` 0.35, `nested-conditions` 0.33,
+      `conflicting-response` 0.40 (worded differently), `undefined-reference`
+      0.44 ("specified in section 4.2"); precision: `pronoun` 0.45,
+      `unrecognised-behaviour` 0.38. `check` still flags quoted text
 - [ ] Calibrate penalties, weights and thresholds against requirements people
       have rated (the model is an uncalibrated heuristic); the corpus labels
       presence only, not severity

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 from . import rules as words
 
-RULESET_VERSION = "1"
+RULESET_VERSION = "2"
 
 DIMENSIONS = (
     "ambiguity",
@@ -412,15 +412,53 @@ def _parts(text: str, a: int, b: int) -> list[tuple[int, int]]:
     return out
 
 
+# Two-word verbs that start an instruction ("Log in with SSO"): their first word
+# alone is often a noun ("the log"), so they are known as a pair.
+PHRASAL_VERBS = (
+    "back up", "carry out", "check in", "check out", "clean up", "fill in", "fill out",
+    "hand over", "log in", "log off", "log on", "log out", "look up", "opt in", "opt out",
+    "pick up", "power off", "power on", "roll back", "set up", "shut down", "sign in",
+    "sign out", "sign up", "start up", "switch off", "switch on", "top up", "turn off",
+    "turn on", "write down",
+)  # fmt: skip
+_SPACE = r"\s+"
+_PHRASAL = re.compile(
+    rf"(?:{'|'.join(v.replace(' ', _SPACE) for v in PHRASAL_VERBS)})(?![\w-])", re.I
+)
+# Words that start a sentence and an object-like phrase without being a verb:
+# "Then the node reboots", "Also the cache".
+_NOT_IMPERATIVE = frozenset(
+    "also only then now here there so thus otherwise finally first next after before "
+    "both either neither not just even still again maybe perhaps please".split()
+)
+_DETERMINER = re.compile(
+    r"\s+(?:the|a|an|each|every|all|any|this|these|those|its|their|our|my|your)(?![\w-])",
+    re.I,
+)
+
+
 def _imperative(text: str, a: int, b: int) -> bool:
-    """A sentence that starts with a bare verb and its object, as 'Send a receipt'."""
+    """A sentence that starts with a bare verb, as 'Send a receipt': a known verb
+    and its object, a two-word verb ('Log in'), or any word that is not a plural,
+    an -ing, -ed or -ly form, or a linking word, followed by a determiner
+    ('Archive the order', 'Purge each token')."""
+    if _PHRASAL.match(text, a, b):
+        return True
     m = re.match(r"([A-Za-z]+)\b", text[a:b])
-    if not m or m.group(1).lower() not in words._VERBS:
+    if not m:
         return False
-    rest = text[a + m.end() : b]
-    if m.group(1).lower() in words._NOUN_OR_VERB:
-        return bool(words._OBJECT_START.match(rest))
-    return bool(re.match(r"\s+\w", rest))
+    word, rest = m.group(1).lower(), text[a + m.end() : b]
+    if word in words._VERBS:
+        if word in words._NOUN_OR_VERB:
+            return bool(words._OBJECT_START.match(rest))
+        return bool(re.match(r"\s+\w", rest))
+    return bool(
+        _DETERMINER.match(rest)
+        and not _plural(word)
+        and word not in _NOT_SUBJECT
+        and word not in _NOT_IMPERATIVE
+        and not word.endswith(("ing", "ed", "ly"))
+    )
 
 
 def _leading(text: str, a: int, head_end: int, has_modal: bool):
@@ -544,8 +582,12 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
     followed by a lower-case word does not end one ("U.S. users", "a.m. daily").
     Any other period does, so that the items of a list stay sentences."""
     out: list[tuple[int, int]] = []
+    quotations = _quotations(text)
     for a, b, _ in words.sentence_spans(text):
-        if out and _DOTTED.search(text, out[-1][0], out[-1][1]) and text[a].islower():
+        if out and (
+            (_DOTTED.search(text, out[-1][0], out[-1][1]) and text[a].islower())
+            or any(q < out[-1][1] < r for q, r in quotations)  # 'Failed. Try again.'
+        ):
             out[-1] = (out[-1][0], b)
         else:
             out.append((a, b))
@@ -780,6 +822,38 @@ _PRONOUN_USE = re.compile(
 _CONJUNCTION = re.compile(r"(?:as|so) long as\b", re.I)
 _AS_SOON_AS = re.compile(r"as\s+soon\s+as\b", re.I)
 _QUOTED = re.compile(r'"[^"]*"|“[^”]*”|‘[^’]*’|(?<!\w)\'[^\']*\'(?!\w)')
+# Rules about the requirement's own wording: a match wholly inside a quotation
+# (a message, a label) is content, not wording.
+WORDING_RULES = frozenset(
+    "vague-term escape-clause and-or pronoun mixed-and-or unmeasurable unverifiable-outcome "
+    "missing-threshold absolute placeholder passive-voice undefined-reference "
+    "joined-response nested-conditions wordy-phrase".split()
+)
+
+
+# A definition right after a vague term: "fast, meaning within 2 seconds", "fast
+# (under 2 s)". With a number in its first DEFINITION_WORDS words the term is defined.
+_DEFINITION = re.compile(
+    r"\s*(?:,\s*(?:meaning|which\s+means|i\.\s?e\.|that\s+is|defined\s+as|namely)(?!\w),?|\(|:"
+    r"|\s[-–—])",
+    re.I,
+)
+DEFINITION_WORDS = 6
+
+
+def _defined(text: str, end: int) -> bool:
+    """Whether the vague term ending at `end` is defined by a number right after it."""
+    m = _DEFINITION.match(text, end)
+    return bool(m) and bool(_DIGIT.search(" ".join(text[m.end() :].split()[:DEFINITION_WORDS])))
+
+
+def _quotations(text: str) -> list[tuple[int, int]]:
+    """Quoted spans of a normalised text; not a quotation that holds the whole text,
+    which is a requirement written in quotes."""
+    spans = [(m.start(), m.end()) for m in _QUOTED.finditer(text)]
+    return [(q, r) for q, r in spans if q > 0 or text[r:].strip(_END_PUNCTUATION + " ")]
+
+
 _ESCAPE_BEFORE = re.compile(rf"(?:{words._ESCAPE.pattern})\s*$", re.I)
 _REPORTING = re.compile(r"(?<![\w-])that(?![\w-])", re.I)
 _BOUNDARY = re.compile(r"[,;]|(?<![\w-])(?:and|or)(?![\w-])", re.I)
@@ -856,7 +930,7 @@ def detect(
     text = st.text
     f = _Found(st)
     everywhere = ((0, len(text)),)
-    quoted = [(m.start(), m.end()) for m in _QUOTED.finditer(text)]
+    quoted = _quotations(text)
 
     def sentence_of(start: int) -> str:
         return next((text[a:b] for a, b in st.sentence_spans if a <= start < b), text)
@@ -875,7 +949,10 @@ def detect(
             and not _DIGIT.search(" ".join(text[max(0, a - 400) : a].split()[-before:]))
         ]
 
-    f.each("vague-term", words.vague(text, vague_extra, vague_ignore))
+    f.each(
+        "vague-term",
+        [v for v in words.vague(text, vague_extra, vague_ignore) if not _defined(text, v[1])],
+    )
     f.each("escape-clause", words.escapes(text))
     f.each("and-or", words.and_or(text))
     f.each("pronoun", _in(st.predicate_spans, words.pronouns, text))
@@ -980,9 +1057,14 @@ def detect(
         )
     f.each("wordy-phrase", _in(everywhere, _spans(_WORDY), text))
 
+    issues = [
+        i
+        for i in f.issues
+        if i.rule not in WORDING_RULES or not any(q <= i.start and i.end <= r for q, r in quoted)
+    ]
     order = {name: n for n, name in enumerate(DIMENSIONS)}
     rank = {name: n for n, name in enumerate(RULES)}
-    return sorted(f.issues, key=lambda i: (order[i.dimension], i.start, rank[i.rule]))
+    return sorted(issues, key=lambda i: (order[i.dimension], i.start, rank[i.rule]))
 
 
 def _spans(pattern: re.Pattern[str]):
@@ -1239,13 +1321,15 @@ def ruleset_digest() -> str:
                      _RELATIVE.pattern, _SUBJECT_START.pattern, _FINITE.pattern,
                      _PLACEHOLDER.pattern, _PRONOUN_USE.pattern, _CONJUNCTION.pattern,
                      _QUOTED.pattern, _REPORTING.pattern, _BOUNDARY.pattern,
-                     _VERB_BEFORE.pattern, _DOTTED.pattern, _BEFORE_OBJECT.pattern, _WORD.pattern],
+                     _VERB_BEFORE.pattern, _DOTTED.pattern, _BEFORE_OBJECT.pattern, _WORD.pattern,
+                     _PHRASAL.pattern, _DETERMINER.pattern, _DEFINITION.pattern],
         "words": [
             words.VAGUE_TERMS, words.UNMEASURABLE, words.ESCAPE_CLAUSES, words._VERBS,
             sorted(words._NOUN_OR_VERB), words._IRREGULAR,
             UNVERIFIABLE, THRESHOLD_TERMS, ABSOLUTES, PLACEHOLDERS, UNDEFINED_REFERENCES,
             WORDY_PHRASES, OBLIGATIONS, OBLIGATION_MARKERS, FINITE_VERBS,
             sorted(_NOT_PLURAL), sorted(_NOT_SUBJECT), sorted(words._ABBREVIATIONS),
+            sorted(_NOT_IMPERATIVE), sorted(WORDING_RULES), [DEFINITION_WORDS],
         ],
     }  # fmt: skip
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
